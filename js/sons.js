@@ -17,10 +17,11 @@
     rires: [[620, 820, 0], [680, 900, 0.12], [740, 980, 0.24], [680, 880, 0.36]].map(([a, b, t]) => [a, b, t, 0.09, 0.55, "triangle"]),
     pleurs: [[620, 430, 0, 0.32, 0.5, "triangle"], [560, 370, 0.38, 0.4, 0.4, "triangle"]],
     soin: [[880, 880, 0, 0.28, 0.5, "sine"], [1319, 1319, 0.14, 0.42, 0.4, "sine"]],
+    etape: [[523, 523, 0, 0.12, 0.5, "triangle"], [523, 523, 0.14, 0.1, 0.5, "triangle"], [784, 784, 0.26, 0.4, 0.55, "triangle"]],
     autre: [[660, 660, 0, 0.22, 0.5, "sine"]],
     rappel: [[784, 784, 0, 0.3, 0.6, "sine"], [988, 988, 0.22, 0.45, 0.55, "sine"]]
   };
-  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, médicament"], ["autre", "Autres humeurs"]];
+  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Autres humeurs"]];
   const FORCE = 0.22;
 
   let choix = {};
@@ -37,7 +38,7 @@
     if (e.type === "couche") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["couche"];
     if (e.type === "biberon" || e.type === "allaitement") return ["repas", d.rot === "oui" && "rot"].filter(Boolean);
     if (e.type === "humeur") return [["joyeux", "rit"].includes(d.humeur) ? "rires" : ["pleure", "boude"].includes(d.humeur) ? "pleurs" : "autre"];
-    return [["sommeil", "loisir"].includes(e.type) ? e.type : "soin"];
+    return [["sommeil", "loisir", "etape"].includes(e.type) ? e.type : "soin"];
   }
 
   const duree = (cle) => Math.max(...NOTES[cle].map((n) => n[2] + n[3]));

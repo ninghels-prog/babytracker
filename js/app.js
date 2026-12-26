@@ -665,6 +665,124 @@
   }
 
   /* Une seule activité pour tous les enfants choisis. */
+  /* ---------- Visite médicale et moments importants ---------- */
+
+  const nombreLu = (n, decimales) => n.toLocaleString("fr-BE", { minimumFractionDigits: 0, maximumFractionDigits: decimales });
+  /* [nom, unité, nombre gardé pour une unité écrite, décimales] ; le poids est gardé en grammes, les longueurs en millimètres. */
+  const MESURES = { poids: ["Poids", "kg", 1000, 3], taille: ["Taille", "cm", 10, 1], crane: ["Périmètre crânien", "cm", 10, 1], pointure: ["Pointure", "", 1, 1], dents: ["Dents", "", 1, 0] };
+  const mesureLue = (cle, v) => nombreLu(v / MESURES[cle][2], MESURES[cle][3]) + (MESURES[cle][1] && " " + MESURES[cle][1]);
+  const TEXTES_VISITE = { oeilGauche: "Vue, œil gauche", oeilDroit: "Vue, œil droit", audition: "Audition", vaccins: "Vaccins reçus", motif: "Motif" };
+  const valeurVisite = (cle, d) => MESURES[cle] ? mesureLue(cle, d[cle]) : d[cle];
+  const nomVisite = (cle) => MESURES[cle] ? MESURES[cle][0] : TEXTES_VISITE[cle];
+  function detailsVisite(enfant, existant) {
+    const d = existant ? existant.details : {}, entrees = {}, confirmes = {};
+    const avant = (cle) => R.historiqueMesure(doc.evenements, enfant.id, cle).find((e) => !existant || e.id !== existant.id && Date.parse(e.debut) <= Date.parse(existant.debut));
+    const rappel = (cle) => { const e = avant(cle); return e && el("span", { className: "doux" }, "Dernière fois : " + valeurVisite(cle, e.details) + ", le " + jourCourt(e.debut)); };
+    const entree = (cle) => {
+      const m = MESURES[cle], note = d[cle] !== undefined && d[cle] !== null;
+      entrees[cle] = el("input", m ? { type: "text", inputMode: m[3] ? "decimal" : "numeric", autocomplete: "off", value: note ? virgule(d[cle] / m[2]) : "" }
+        : { type: "text", autocomplete: "off", maxLength: { oeilGauche: 20, oeilDroit: 20, vaccins: 200 }[cle] || 100, value: d[cle] || "" });
+      return el("div", {}, champ(nomVisite(cle) + (m && m[1] ? " (" + m[1] + ")" : ""), entrees[cle]), rappel(cle));
+    };
+    const prochain = el("input", { type: "date", value: d.prochain || "" });
+    const lieu = choix("Où", [["", "Chez le médecin"], ["maison", "À la maison"]], d.maison ? "maison" : "");
+    /* Ce qui est en option n'apparaît que si on l'ajoute. */
+    const options = [["crane", "Périmètre crânien", ["crane"]], ["vue", "Vue", ["oeilGauche", "oeilDroit"]], ["pointure", "Pointure", ["pointure"]], ["dents", "Dents", ["dents"]], ["audition", "Audition", ["audition"]],
+      ["vaccins", "Vaccins", ["vaccins"]], ["motif", "Motif", ["motif"]], ["prochain", "Prochain rendez-vous", ["prochain"]]].map(([, nom, cles]) => {
+      const zone = el("div", { className: cles.length > 1 ? "deux-serre" : "", hidden: !cles.some((c) => d[c] !== undefined && d[c] !== null) }, cles.map((c) => c === "prochain" ? champ(nom, prochain) : entree(c)));
+      const plus = el("button", { type: "button", className: "ajout", "aria-label": "Ajouter : " + nom, hidden: !zone.hidden, onclick: () => { zone.hidden = false; plus.hidden = true; ajouts.hidden = options.every((o) => o.plus.hidden); zone.querySelector("input").focus(); } }, "+ " + nom);
+      return { zone, plus };
+    });
+    const ajouts = el("div", { role: "group", "aria-label": "Ajouter une mesure" }, el("span", { className: "doux" }, "Ajouter, si tu veux :"), el("div", { className: "puces" }, options.map((o) => o.plus)));
+    ajouts.hidden = options.every((o) => o.plus.hidden);
+    return {
+      noeud: el("div", { className: "pile" }, el("div", { className: "deux-serre haut" }, entree("poids"), entree("taille")), options.map((o) => o.zone), ajouts, lieu.noeud),
+      lire: () => {
+        const r = { maison: lieu.lire() === "maison", prochain: prochain.value || null };
+        for (const cle in TEXTES_VISITE) r[cle] = entrees[cle].value.trim() || null;
+        for (const cle in MESURES) {
+          const v = lireDecimal(entrees[cle].value);
+          if (Number.isNaN(v)) throw new Error(MESURES[cle][0] + " : écris un nombre, par exemple " + { poids: "4,25", taille: "54,5", crane: "38,5", pointure: "19", dents: "4" }[cle] + ".");
+          r[cle] = v === null ? null : MESURES[cle][3] ? Math.round(v * MESURES[cle][2] * (cle === "pointure" ? 2 : 1)) / (cle === "pointure" ? 2 : 1) : v;
+        }
+        /* Les bornes d'abord, puis un doute, que la personne lève en enregistrant une seconde fois. */
+        const erreur = R.erreurEvenement({ type: "visite", debut: R.versIso(new Date()), fin: null, note: "x", details: r });
+        if (erreur) throw new Error(erreur);
+        for (const cle of ["poids", "taille", "crane"]) {
+          const e = r[cle] !== null && avant(cle);
+          if (e && R.ecartEtonnant(cle, e.details[cle], r[cle]) && confirmes[cle] !== r[cle]) {
+            confirmes[cle] = r[cle];
+            throw new Error(MESURES[cle][0] + " : " + mesureLue(cle, r[cle]) + ", alors que la dernière fois c'était " + mesureLue(cle, e.details[cle]) + ". Vérifie la frappe. Si c'est juste, touche encore « Enregistrer ».");
+          }
+        }
+        return { type: "visite", details: r };
+      }
+    };
+  }
+  /* L'évolution : les valeurs notées, avec l'écart depuis la fois d'avant. Aucune courbe de référence, aucun avis. */
+  function ouvrirEvolution(enfant) {
+    const cles = [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE)], etapes = R.etapesDe(doc.evenements, enfant.id);
+    const rang = (e, valeur, suite) => el("button", { type: "button", className: "ligne-courte dates", onclick: () => corriger(e) }, el("time", {}, jourCourt(e.debut)), el("span", {}, el("strong", {}, valeur), suite && " ", suite && el("span", { className: "doux" }, suite)));
+    ouvrirDetail("Grandir : " + enfant.prenom, el("div", { className: "pile" },
+      etapes.length > 0 && el("section", {}, el("h2", {}, "Moments importants"), etapes.map((e) => rang(e, nomEtape(e), e.note))),
+      cles.map((cle) => {
+        const l = R.historiqueMesure(doc.evenements, enfant.id, cle);
+        const ecart = (i) => { if (!MESURES[cle] || !l[i + 1]) return ""; const n = l[i].details[cle] - l[i + 1].details[cle]; return n === 0 ? "pareil" : (n > 0 ? "+" : "−") + (cle === "poids" ? nombreLu(Math.abs(n), 0) + " g" : mesureLue(cle, Math.abs(n))); };
+        return l.length > 0 && el("section", {}, el("h2", {}, nomVisite(cle)), l.map((e, i) => rang(e, valeurVisite(cle, e.details), ecart(i))));
+      }),
+      el("p", { className: "doux" }, "Touche une ligne pour la corriger. L'app montre ce que tu as noté, sans courbe de référence ni avis médical. Chaque enfant avance à son rythme.")));
+  }
+
+  const ETAPES = {
+    sourire: ["Premier sourire", "joyeux"], rire: ["Premier rire", "rit"],
+    retourne: ["Se retourne", [["path", { d: "M5 12a7 7 0 1 1 2.5 5.4M1.8 9.5L5 12.6l3.2-3", class: "trace" }]]],
+    assis: ["Premier assis", [["circle", { cx: 9, cy: 5, r: 3, class: "trace" }], ["path", { d: "M9 9v8h8v4", class: "trace" }]]],
+    quatrepattes: ["Quatre pattes", [["circle", { cx: 19, cy: 8.5, r: 2.8, class: "trace" }], ["path", { d: "M16 11.5H6v8M14 11.5v8", class: "trace" }]]],
+    debout: ["Premier debout", [["circle", { cx: 12, cy: 4.5, r: 3, class: "trace" }], ["path", { d: "M12 8v7l-3 7M12 15l3 7M7 11h10", class: "trace" }]]],
+    pas: ["Premier pas", [["circle", { cx: 13, cy: 4, r: 2.8, class: "trace" }], ["path", { d: "M12.5 7.500l-1.5 7 4 3v4M11 14.500l-4.5 6M6.5 11.500l5.5-2.5 5 3.5", class: "trace" }]]],
+    mot: ["Premier mot", "histoire"],
+    dent: ["Première dent", [["path", { d: "M6 4q3-1.5 6 0 3-1.5 6 0 2.5 3 0 8-1 3-1.5 8-2 1-3-5-.5-2-1.5-2t-1.5 2q-1 6-3 5-.5-5-1.5-8-2.5-5 0-8Z", class: "trace" }]]],
+    repas: ["Premier repas solide", [["ellipse", { cx: 8, cy: 7.5, rx: 4, ry: 5, transform: "rotate(-35 8 7.5)" }], ["path", { d: "M10.5 11.500L19 21", class: "trace" }]]],
+    nuit: ["Première nuit complète", "sommeil"],
+    coiffeur: ["Premier coiffeur", [["circle", { cx: 6.5, cy: 18, r: 3, class: "trace" }], ["circle", { cx: 17.5, cy: 18, r: 3, class: "trace" }], ["path", { d: "M8.2 15.500L16.5 3M15.8 15.500L7.5 3", class: "trace" }]]],
+    baignade: ["Première baignade", [["circle", { cx: 12, cy: 6, r: 3, class: "trace" }], ["path", { d: "M2 14.500q2.5-3 5 0t5 0 5 0 5 0M2 20q2.5-3 5 0t5 0 5 0 5 0", class: "trace" }]]],
+    creche: ["Premier jour de crèche", [["path", { d: "M2.5 11.500L12 4l9.5 7.500M5 10v10.500h14V10M10 20v-5.500h4V20", class: "trace" }]]],
+    autre: ["Autre", "autre"]
+  };
+  const dessinEtape = (cle, t) => { const x = ETAPES[cle][1]; if (typeof x === "string") return logo(x, t); const n = dessin24(t, ...x); n.setAttribute("class", "logo l-etape"); n.setAttribute("aria-hidden", "true"); return n; };
+  const nomEtape = (e) => e.details.cle === "autre" ? e.details.nom : e.details.cle === "coiffeur" && !R.premierCoiffeur(doc.evenements, e) ? "Coiffeur" : ETAPES[e.details.cle][0];
+  function detailsEtape(existant, enfants) {
+    const d = existant ? existant.details : {}, enfant = enfants[0];
+    let cle = d.cle || "";
+    const offertes = R.ETAPES.filter((c) => c === d.cle || R.etapesOffertes(doc.evenements, enfant.id).includes(c));
+    const dejaCoiffe = R.etapesDe(doc.evenements, enfant.id).some((e) => e.details.cle === "coiffeur");
+    const mot = (c) => existant && c === d.cle && c !== "autre" ? nomEtape(existant) : c === "coiffeur" && dejaCoiffe ? "Coiffeur" : ETAPES[c][0];
+    const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: d.nom || "" }), zoneNom = champ("Quel moment ?", nom);
+    const puces = offertes.map((c) => el("button", { type: "button", className: "puce-logo", onclick: () => { cle = c; suivre(); if (c === "autre") nom.focus(); } }, dessinEtape(c, 26), mot(c)));
+    const suivre = () => { puces.forEach((b, i) => b.setAttribute("aria-pressed", String(offertes[i] === cle))); zoneNom.hidden = cle !== "autre"; };
+    suivre();
+    return {
+      noeud: el("div", { className: "pile" }, el("div", { className: "champ" }, el("span", {}, "Quel moment ?"), el("div", { className: "legende large" }, puces)), zoneNom),
+      pour() {},
+      lire: () => ({ type: "etape", details: { cle, nom: cle === "autre" ? nom.value.trim() : null } })
+    };
+  }
+  /* Dans la fiche : la dernière mesure, le dernier moment, et les deux boutons. */
+  function blocGrandir(enfant, evts, maintenant) {
+    const derniere = (cle) => R.historiqueMesure(evts, enfant.id, cle)[0], p = derniere("poids"), t = derniere("taille"), etape = R.etapesDe(evts, enfant.id)[0];
+    const visites = evts.filter((e) => e.type === "visite"), aujourdhui = R.versIso(maintenant).slice(0, 10);
+    const rdv = visites.map((e) => e.details.prochain).filter((j) => j && j >= aujourdhui).sort()[0];
+    const memeJour = p && t && jourCourt(p.debut) === jourCourt(t.debut);
+    const mesures = memeJour ? [mesureLue("poids", p.details.poids) + ", " + mesureLue("taille", t.details.taille), p] : null;
+    const rang = (dessin, fort, doux) => el("p", { className: "fait" }, dessin, el("span", {}, el("strong", {}, fort), " ", el("span", { className: "doux" }, doux)));
+    return el("section", { className: "bloc" }, el("h2", {}, "Grandir"),
+      mesures ? rang(logo("visite", 20), mesures[0], "le " + jourCourt(p.debut)) : [["poids", p], ["taille", t]].map(([cle, e]) => e && rang(logo("visite", 20), mesureLue(cle, e.details[cle]), "le " + jourCourt(e.debut))),
+      rdv && rang(logo("visite", 20), "Prochain rendez-vous", jourLong(new Date(rdv + "T12:00"))),
+      etape && rang(dessinEtape(etape.details.cle, 20), nomEtape(etape), "le " + jourCourt(etape.debut)),
+      el("div", { className: "rang-boutons egaux" }, bouton("Visite médicale", () => ouvrirSaisie("visite", null, false, null, enfant)), bouton("Moment important", () => ouvrirSaisie("etape", null, false, null, enfant))),
+      (visites.length > 0 || etape) && lien("Voir l'évolution et les moments", () => ouvrirEvolution(enfant)));
+  }
+
   function detailsHumeur(existant) {
     let humeur = existant ? existant.details.humeur : "";
     const puces = R.HUMEURS.map((h) => el("button", { type: "button", className: "puce-logo", onclick: () => { humeur = h; suivre(); } }, logo(h, 28), LOGOS[h][0]));
@@ -706,6 +824,8 @@
     temperature: { titre: "Température", details: detailsTemperature, sensible: true },
     loisir: { titre: "Loisir", commun: detailsLoisir },
     humeur: { titre: "Humeur", commun: detailsHumeur },
+    visite: { titre: "Visite médicale", details: detailsVisite, aide: "L'app garde ce que tu notes. Elle ne compare pas à une courbe et ne donne pas d'avis : pour une question, demande au médecin." },
+    etape: { titre: "Moment important", commun: detailsEtape },
     soin: { titre: "Soin ou médicament", details: detailsPageSoin, sensible: true,
       aide: "L'app garde la trace de ce que tu donnes. Elle ne vérifie ni la dose ni le délai entre deux prises : suis la notice ou l'avis médical." }
   };
@@ -723,7 +843,7 @@
 
     const types = genre === "soin" && !existant && !prerempli ? typesSoin(() => suivreType()) : null;
     /* « commun » : les mêmes détails pour tous les enfants choisis. */
-    const commun = s.commun && s.commun(existant);
+    const commun = s.commun && s.commun(existant, enfants);
     const blocs = enfants.map((enfant) => {
       const dort = genre === "sommeil" && !existant && !!R.resumeEnfant(doc.evenements, enfant.id, ouvertA).sommeilEnCours;
       const details = commun || s.details(enfant, existant, deplie, prerempli, types);
@@ -749,13 +869,16 @@
     const suivreType = () => { zoneBlocs.hidden = !types.lire(); aide.hidden = types.lire() === "temperature"; for (const b of blocs) b.details.suivreType(); };
     if (types) suivreType();
 
+    /* Pour une humeur ou un moment important, on choisit d'abord quoi, puis quand. */
+    const enTete = genre === "humeur" || genre === "etape";
     const contenu = el("div", { className: "pile" },
       !seul && el("div", { className: "pour-qui", role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), el("div", { className: "puces" }, blocs.map((b) => b.puce))),
       genre === "sommeil"
         ? el("div", { className: "pile" }, el("div", { className: "deux" }, champ("Endormi à", quand), champ("Réveillé à (vide = dort encore)", fin)), periode.noeud)
         : genre === "humeur" ? el("div", { className: "pile" }, commun.noeud, el("div", { className: "deux" }, champ("Début", quand), champ("Fin (vide = en cours)", fin)))
-        : champ("Heure", quand),
-      genre !== "humeur" && commun && commun.noeud, types && types.noeud, zoneBlocs);
+        : genre === "etape" ? el("div", { className: "pile" }, commun.noeud, champ("Date et heure", quand))
+        : champ(genre === "visite" ? "Date et heure" : "Heure", quand),
+      !enTete && commun && commun.noeud, types && types.noeud, zoneBlocs);
 
     ouvrir(existant ? "Corriger : " + s.titre.toLowerCase() : types ? "Soin" : s.titre, contenu, async () => {
       const maintenant = new Date();
@@ -894,6 +1017,11 @@
     if (e.type === "medicament") return [d.nom, texteDose(d)];
     if (e.type === "soin") return [d.nom, "soin"];
     if (e.type === "loisir") return [nomActivite(d), d.minutes ? R.duree(d.minutes * 60000) : "loisir"];
+    if (e.type === "etape") return [nomEtape(e), "moment important"];
+    if (e.type === "visite") {
+      const la = [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE)].filter((c) => d[c] !== undefined && d[c] !== null);
+      return [d.maison ? "Mesures à la maison" : "Visite médicale", la.map((c) => (c === "poids" || c === "taille" ? "" : nomVisite(c).toLowerCase() + " : ") + valeurVisite(c, d)).concat(d.prochain ? "prochain rendez-vous le " + jourCourt(d.prochain + "T12:00") : []).join(", ")];
+    }
     if (e.type === "humeur") {
       const nom = LOGOS[d.humeur][0], long = R.finVue(e, new Date()) - Date.parse(e.debut);
       return [nom + (e.fin ? " : " + R.duree(long) : ""), e.fin ? "jusqu'à " + heure(e.fin) : long ? "en cours" : "fin non notée"];
@@ -1001,6 +1129,7 @@
         blocJournee(enfant, evts, maintenant),
         blocLait(enfant, evts),
         blocHeures(evts),
+        blocGrandir(enfant, evts, maintenant),
         lien("Historique de " + enfant.prenom, () => { mode = "liste"; aller("historique")(); horsVue = new Set(doc.enfants.filter((e) => e.id !== enfant.id).map((e) => e.id)); afficher(); }))];
   }
 
@@ -1076,7 +1205,7 @@
 
   /* « Repas après le dodo » : les mots des habitudes, choisies par les parents. */
   const PREVOIR = { repas: "Repas", sommeil: "Dodo", couche: "Couche", loisir: "Jeu" };
-  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], loisir: ["jeu"], humeur: ["joyeux"] };
+  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], loisir: ["jeu"], humeur: ["joyeux"], visite: ["visite"], etape: ["etape"] };
   const MOMENTS = { matin: ["Matin", "le matin"], midi: ["Midi", "à midi"], apresmidi: ["Après-midi", "l'après-midi"], soiree: ["Soirée", "en soirée"], nuit: ["Nuit", "la nuit"] };
   const nomHabitude = (h) => PREVOIR[h.prevoir] + (h.apres ? " après " + PREVOIR[h.apres].toLowerCase() : "") + (h.moment ? " " + MOMENTS[h.moment][1] : "");
   const heureLue = (h) => Number(h.slice(0, 2)) + " h" + (h.slice(3) === "00" ? "" : " " + h.slice(3));
@@ -1230,6 +1359,8 @@
     histoire: ["Histoire", (t) => dessin24(t, ["path", { d: "M3 4h18v12h-9l-5 5v-5H3Z", class: "trace" }], ["path", { d: "M7 8.5h10M7 12h6", class: "trace" }])],
     livre: ["Livre", (t) => dessin24(t, ["path", { d: "M12 6Q7 3 2 5v14q5-2 10 1Z" }], ["path", { d: "M12 6q5-3 10-1v14q-5-2-10 1Z", class: "trace" }])],
     ecran: ["Écran", (t) => dessin24(t, ["rect", { x: 2, y: 4, width: 20, height: 13, rx: 2, class: "trace" }], ["path", { d: "M10 7.5l5 3-5 3ZM8 20h8v1.5H8Z" }])],
+    visite: ["Visite médicale", (t) => dessin24(t, ["path", { d: "M5 3v6a5 5 0 0 0 10 0V3M3.5 3H7M13 3h3.5M10 14v2a5 5 0 0 0 9.5 1.5V13", class: "trace" }], ["circle", { cx: 19.5, cy: 10.5, r: 2.5 }])],
+    etape: ["Moment important", (t) => dessin24(t, ["path", { d: "M5 22V3", class: "trace" }], ["path", { d: "M5 3h15l-4 5 4 5H5Z" }])],
     autre: ["Autre", (t) => dessin24(t, ["path", { d: "M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.7L12 17.5l-5.9 3.3 1.3-6.7L2.5 9.5l6.6-.8Z", class: "trace" }])],
     joyeux: ["Joyeux", (t) => visage(t, ["circle", { cx: 8.5, cy: 10, r: 1.4 }], ["circle", { cx: 15.5, cy: 10, r: 1.4 }], ["path", { d: "M7.5 14q4.5 4.5 9 0", class: "trace" }])],
     rit: ["Rit", (t) => visage(t, ["path", { d: "M6.5 10.500l2-2 2 2M13.5 10.500l2-2 2 2", class: "trace" }], ["path", { d: "M7 13.500h10q-1 5-5 5t-5-5Z" }])],
@@ -1289,7 +1420,7 @@
   }
 
   /* Un logo suivi de sa valeur. « largeur » est une estimation, pour savoir ce qui tient dans la case. */
-  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES, ...R.HUMEURS];
+  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "visite", "etape", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES, ...R.HUMEURS];
   const ORDRE_DEPART = ORDRE.filter((c) => c !== "rot");
   function valeur(cle, b, court) {
     if (cle === "sommeil") return b.sommeil < 3600000 ? "<1h" : Math.round(b.sommeil / 3600000) + "h";
@@ -1953,7 +2084,9 @@
       histoire: "Une histoire racontée.", livre: "Un livre regardé ou lu ensemble.", ecran: "Du temps devant un écran : télévision, tablette ou téléphone.", autre: "Une autre activité, dont on écrit le nom." }],
     ["Humeur", "humeur", { joyeux: "Il sourit, il est de bonne humeur.", rit: "Il rit aux éclats.", calme: "Il est éveillé et tranquille.", calin: "Il veut être dans les bras.", fatigue: "Il bâille ou se frotte les yeux.",
       agite: "Il bouge beaucoup, il a du mal à se poser.", boude: "Il fait la moue.", pleure: "Il pleure." }],
-    ["Soin", "soin", { temperature: "Une température mesurée. Dans l'historique, c'est la plus haute du jour qui s'affiche.", medicament: "Un médicament donné, avec sa dose. L'app ne vérifie pas la dose.", soin: "Un soin, par exemple un bandage ou un lavage de nez." }]
+    ["Soin", "soin", { temperature: "Une température mesurée. Dans l'historique, c'est la plus haute du jour qui s'affiche.", medicament: "Un médicament donné, avec sa dose. L'app ne vérifie pas la dose.", soin: "Un soin, par exemple un bandage ou un lavage de nez." }],
+    ["Visite médicale", "visite", { visite: "Le poids et la taille, et si tu veux la vue, la pointure, les vaccins ou le prochain rendez-vous. Le bouton est dans la fiche de l'enfant. L'app ne montre ni courbe ni avis." }],
+    ["Moment important", "etape", { etape: "Une première fois : premier sourire, premier mot, premier coiffeur… Le bouton est dans la fiche de l'enfant. Une première fois notée n'est plus proposée. Aucun âge n'est indiqué, car chaque enfant avance à son rythme." }]
   ];
   /* Le filtre suit l'ordre des boutons. ORDRE, lui, dit quoi montrer d'abord quand la place manque. */
   const ORDRE_FILTRE = [...new Set([...AIDE.flatMap((a) => Object.keys(a[2])), ...Object.keys(LOGOS)])];

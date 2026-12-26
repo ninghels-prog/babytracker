@@ -189,7 +189,7 @@ test("bilan du jour : couches, repas et rots", () => {
   const rot = a(bib("a", "lea", 0, 100, 80)); rot.details.rot = "oui";
   const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
     a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
-  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
+  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
     jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
   assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
 });
@@ -451,4 +451,25 @@ test("habitudes par moment : journée, nuit qui passe minuit, heures changées",
   assert.equal(R.journee([], lea, T("03:00"))[0].moment, "nuit");
   assert.ok(R.plageValide(["21:00", "06:00"]));
   for (const p of [["9:00", "10:00"], ["10:00", "10:00"], ["25:00", "10:00"], ["10:00"], null]) assert.ok(!R.plageValide(p));
+});
+
+test("visite médicale : bornes, faute de frappe, et rien d'obligatoire sauf une chose", () => {
+  const v = (d, note) => Object.assign(evt("v", "lea", "visite", 1, d), { note: note || "" });
+  assert.equal(R.erreurEvenement(v({ poids: 4250, taille: 545 })), null);
+  assert.equal(R.erreurEvenement(v({ pointure: 18.5, dents: 0, oeilGauche: "10/10", prochain: "2027-02-01", maison: true })), null);
+  assert.equal(R.erreurEvenement(v({}, "tout va bien")), null);
+  for (const d of [{}, { poids: 4250000 }, { poids: 4.25 }, { taille: 54 }, { pointure: 18.3 }, { dents: 40 }, { motif: 3 }, { prochain: "demain" }]) assert.ok(R.erreurEvenement(v(d)), JSON.stringify(d));
+  assert.ok(R.ecartEtonnant("poids", 4250, 42500) && R.ecartEtonnant("poids", 4250, 425) && !R.ecartEtonnant("poids", 4250, 6100) && !R.ecartEtonnant("poids", 3400, 3150));
+  assert.ok(R.ecartEtonnant("taille", 545, 450) && !R.ecartEtonnant("taille", 545, 560));
+});
+
+test("moments importants : une première fois ne se propose qu'une fois, le coiffeur revient", () => {
+  const e = (id, il, cle, nom) => evt(id, "lea", "etape", il, { cle, nom: nom ?? null });
+  const l = [e("a", 5, "coiffeur"), e("b", 2, "coiffeur"), e("c", 3, "mot")];
+  assert.ok(l.every((x) => R.erreurEvenement(x) === null));
+  assert.ok(R.erreurEvenement(e("d", 1, "autre"))); assert.ok(R.erreurEvenement(e("d", 1, "bac")));
+  const o = R.etapesOffertes(l, "lea");
+  assert.ok(!o.includes("mot") && o.includes("coiffeur") && o.includes("pas") && o.includes("autre"));
+  assert.ok(R.etapesOffertes(l, "tom").includes("mot"));
+  assert.deepEqual(l.map((x) => R.premierCoiffeur(l, x)).slice(0, 2), [true, false]);
 });

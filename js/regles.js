@@ -9,8 +9,19 @@
   const VERSION_FORMAT = 2;
   const COLLECTIONS = ["fratries", "enfants", "personnes", "acces", "appareils", "soins", "evenements"];
   const COULEURS = ["orange", "bleu", "vert", "violet", "rose", "ocre"];
-  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur"];
+  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape"];
   const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "ecran", "autre"];
+  /* Mesures gardées en nombres entiers : grammes et millimètres. [plus petite valeur, plus grande, message] */
+  const MESURES = {
+    poids: [300, 150000, "Écris le poids en kilos, par exemple 4,25."],
+    taille: [200, 2200, "Écris la taille en centimètres, par exemple 54,5."],
+    crane: [150, 700, "Écris le périmètre crânien en centimètres, par exemple 38,5."],
+    pointure: [10, 50, "La pointure va de 10 à 50."],
+    dents: [0, 32, "Le nombre de dents va de 0 à 32."]
+  };
+  const TEXTES_VISITE = { oeilGauche: 20, oeilDroit: 20, audition: 100, vaccins: 200, motif: 100 };
+  /* Les premières fois. L'ordre n'est pas un calendrier : l'app n'indique aucun âge. « coiffeur » et « autre » peuvent revenir. */
+  const ETAPES = ["sourire", "rire", "retourne", "assis", "quatrepattes", "debout", "pas", "mot", "dent", "repas", "nuit", "coiffeur", "baignade", "creche", "autre"];
   /* Ce qu'on observe, sans l'interpréter. */
   const HUMEURS = ["joyeux", "rit", "calme", "calin", "fatigue", "agite", "boude", "pleure"];
   const HEURE = 3600000;
@@ -287,10 +298,23 @@
     return total;
   }
 
+  /* Les valeurs notées d'une mesure, de la plus récente à la plus ancienne. */
+  const historiqueMesure = (evenements, enfantId, cle) => vivants(evenements).filter((e) => e.enfantId === enfantId && e.type === "visite" && ![undefined, null].includes(e.details[cle])).sort(plusRecent);
+  /* Un écart qui fait penser à une faute de frappe. Ce n'est pas un avis sur la croissance. */
+  function ecartEtonnant(cle, avant, apres) {
+    if (cle === "poids") return apres < avant * 0.75 || apres > avant * 2;
+    if (cle === "taille" || cle === "crane") return apres < avant - 30 || apres > avant * 1.4;
+    return false;
+  }
+  const etapesDe = (evenements, enfantId) => vivants(evenements).filter((e) => e.enfantId === enfantId && e.type === "etape").sort(plusRecent);
+  /* Une première fois déjà notée n'est plus proposée. */
+  const etapesOffertes = (evenements, enfantId) => { const deja = etapesDe(evenements, enfantId).map((e) => e.details.cle); return ETAPES.filter((c) => c === "coiffeur" || c === "autre" || !deja.includes(c)); };
+  const premierCoiffeur = (evenements, e) => { const l = etapesDe(evenements, e.enfantId).filter((x) => x.details.cle === "coiffeur"); return !l.length || l[l.length - 1].id === e.id; };
+
   /* Ce qu'un événement montre sous forme de logos. */
   function logosDe(e) {
     const d = e.details;
-    if (["sommeil", "temperature", "medicament", "soin"].includes(e.type)) return [e.type];
+    if (["sommeil", "temperature", "medicament", "soin", "visite", "etape"].includes(e.type)) return [e.type];
     if (e.type === "loisir") return [d.activite];
     if (e.type === "humeur") return [d.humeur];
     if (e.type === "couche") return [d.urine && "pipi", d.selles && "caca", (d.posterieurRougeur > 0 || d.posterieurBoutons > 0) && "peau"].filter(Boolean);
@@ -300,7 +324,7 @@
   /* Nombre de chaque chose pour un jour. Le sommeil est une durée, coupée à minuit. */
   const bilanJour = (evenements, jour, maintenant) => bilanEntre(evenements, decalerJour(jour, 0), decalerJour(jour, 1), maintenant);
   function bilanEntre(evenements, de, a, maintenant) {
-    const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
+    const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
     r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
     for (const k of [...ACTIVITES, ...HUMEURS]) r[k] = 0;
     for (const e of evenements) {
@@ -413,6 +437,18 @@
     if (e.type === "medicament") {
       const erreur = erreurDose(d);
       if (erreur) return erreur;
+    }
+    if (e.type === "visite") {
+      const vide = (v) => v === undefined || v === null;
+      for (const [c, [min, max, message]] of Object.entries(MESURES)) if (!vide(d[c]) && !(c === "pointure" ? typeof d[c] === "number" && Number.isInteger(d[c] * 2) && d[c] >= min && d[c] <= max : entier(d[c], min, max))) return message;
+      for (const [c, long] of Object.entries(TEXTES_VISITE)) if (!vide(d[c]) && (typeof d[c] !== "string" || !d[c].trim() || d[c].length > long)) return "Un texte de la visite n'est pas valable.";
+      if (!vide(d.prochain) && !jourValide(d.prochain)) return "La date du prochain rendez-vous n'est pas valable.";
+      if (![undefined, null, true, false].includes(d.maison)) return "Le lieu de la mesure n'est pas valable.";
+      if (!e.note && [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE), "prochain"].every((c) => vide(d[c]))) return "Note au moins une chose : un poids, une taille, un motif…";
+    }
+    if (e.type === "etape") {
+      if (!ETAPES.includes(d.cle)) return "Choisis un moment.";
+      if (d.cle === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Écris le nom de ce moment.";
     }
     if (e.type === "humeur" && !HUMEURS.includes(d.humeur)) return "Choisis une humeur.";
     if (e.type === "loisir") {
@@ -573,5 +609,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });

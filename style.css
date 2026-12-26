@@ -400,3 +400,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .feuille .heures-moment { grid-template-columns: 1fr 1fr; }
 .son { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--trait); } .son > :first-child { flex: 1; min-width: 0; } .son .son-nom { flex: 1; } .son .bouton { flex: none; padding-inline: 14px; }
 .son input[type="time"] { flex: none; width: 8.5rem; }
+.logo.l-visite { fill: var(--bleu); } .logo.l-visite .trace { stroke: var(--bleu); }
+.logo.l-etape { fill: var(--rose); } .logo.l-etape .trace { stroke: var(--rose); }
+.legende.large { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.ajout { min-height: 44px; padding: 4px 14px; border: 1px dashed var(--accent); border-radius: 22px; background: none; color: var(--accent); font-weight: 600; }
+.deux-serre.haut { align-items: start; }
+.fait { display: flex; align-items: center; gap: 8px; margin: 0; }
+.ligne-courte.dates { grid-template-columns: 7rem minmax(0, 1fr); } .ligne-courte.dates > span { white-space: normal; }
+.rang-boutons.egaux .bouton { flex: 1 1 128px; padding-inline: 6px; }
