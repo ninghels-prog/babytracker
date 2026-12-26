@@ -408,3 +408,4 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .fait { display: flex; align-items: center; gap: 8px; margin: 0; }
 .ligne-courte.dates { grid-template-columns: 7rem minmax(0, 1fr); } .ligne-courte.dates > span { white-space: normal; }
 .rang-boutons.egaux .bouton { flex: 1 1 128px; padding-inline: 6px; }
+.logo.l-pot { fill: var(--vert); } .logo.l-pot .trace { stroke: var(--vert); }

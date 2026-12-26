@@ -21,7 +21,7 @@
     autre: [[660, 660, 0, 0.22, 0.5, "sine"]],
     rappel: [[784, 784, 0, 0.3, 0.6, "sine"], [988, 988, 0.22, 0.45, 0.55, "sine"]]
   };
-  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Autres humeurs"]];
+  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Le reste"]];
   const FORCE = 0.22;
 
   let choix = {};
@@ -36,6 +36,7 @@
   function sonsDe(e) {
     const d = e.details;
     if (e.type === "couche") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["couche"];
+    if (e.type === "pot") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["autre"];
     if (e.type === "biberon" || e.type === "allaitement") return ["repas", d.rot === "oui" && "rot"].filter(Boolean);
     if (e.type === "humeur") return [["joyeux", "rit"].includes(d.humeur) ? "rires" : ["pleure", "boude"].includes(d.humeur) ? "pleurs" : "autre"];
     return [["sommeil", "loisir", "etape"].includes(e.type) ? e.type : "soin"];

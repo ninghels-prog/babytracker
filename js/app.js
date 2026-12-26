@@ -554,6 +554,33 @@
   const degres = (n) => n.toFixed(1).replace(".", ",") + " °C";
 
   const METHODES = { rectale: "Rectale", aisselle: "Aisselle", oreille: "Oreille", front: "Front" };
+  function detailsPot(existant) {
+    const d = existant && existant.type === "pot" ? existant.details : { urine: true };
+    const urine = coche("Urine", d.urine), selles = coche("Selles", d.selles);
+    return { champs: { urine, selles }, noeud: el("div", { className: "pile" }, urine.noeud, selles.noeud, el("p", { className: "doux" }, "Décoche tout pour noter un essai sans résultat.")),
+      lire: () => ({ type: "pot", details: { urine: urine.lire(), selles: selles.lire() } }) };
+  }
+  /* Le petit pot n'apparaît que si on l'a ajouté dans les réglages de l'enfant, ou pour corriger une ancienne saisie. */
+  function detailsCouchePot(enfant, existant) {
+    const couche = detailsCouche(enfant, existant && existant.type === "couche" ? existant : null);
+    if (!["pot", "jour"].includes(enfant.proprete) && !(existant && existant.type === "pot")) return couche;
+    const derniere = R.dernier(doc.evenements, enfant.id, (e) => e.type === "couche" || e.type === "pot");
+    let type = existant ? existant.type : enfant.proprete === "jour" ? (R.estLaNuit(enfant, new Date()) ? "couche" : "pot") : derniere ? derniere.type : "couche";
+    const pot = detailsPot(existant);
+    const boutons = [["couche", "lange", "Couche"], ["pot", "pot", "Petit pot"]].map(([t, l, nom]) => [t, el("button", { type: "button", className: "puce-logo", onclick: () => { type = t; suivre(); } }, logo(l, 28), nom)]);
+    const suivre = () => { for (const [t, b] of boutons) b.setAttribute("aria-pressed", String(t === type)); couche.noeud.hidden = type !== "couche"; pot.noeud.hidden = type !== "pot"; };
+    suivre();
+    return {
+      noeud: el("div", { className: "pile" }, el("div", { className: "types-repas", role: "group", "aria-label": "Où ?" }, boutons.map(([, b]) => b)), couche.noeud, pot.noeud),
+      champs: couche.champs, actualiser: couche.actualiser, pot, poserType(t) { type = t; suivre(); },
+      copierVers(autre) {
+        /* Une couche se recopie vers tous. Un petit pot, seulement vers un enfant qui l'utilise. */
+        if (type === "couche") { couche.copierVers(autre); if (autre.pot) autre.poserType("couche"); }
+        else if (autre.pot) { for (const k in pot.champs) autre.pot.champs[k].ecrire(pot.champs[k].lire()); autre.poserType("pot"); }
+      },
+      lire: () => (type === "couche" ? couche : pot).lire()
+    };
+  }
   function detailsTemperature(enfant, existant) {
     const d = existant ? existant.details : {};
     const entree = el("input", { type: "text", inputMode: "decimal", autocomplete: "off", "aria-label": "Température (°C)", value: existant ? virgule(d.valeur) : "", oninput: () => suivre() });
@@ -817,7 +844,7 @@
 
   const SAISIES = {
     repas: { titre: "Repas", details: detailsRepas },
-    couche: { titre: "Couche", details: detailsCouche },
+    couche: { titre: "Couche", details: detailsCouchePot },
     sommeil: { titre: "Sommeil", details: detailsSommeil },
     /* « sensible » : personne n'est coché d'office tant que tous les enfants sont choisis, car c'est l'état de départ de l'accueil.
        Dès qu'on en a écarté un, le choix est volontaire et il est repris. */
@@ -846,8 +873,11 @@
     const commun = s.commun && s.commun(existant, enfants);
     const blocs = enfants.map((enfant) => {
       const dort = genre === "sommeil" && !existant && !!R.resumeEnfant(doc.evenements, enfant.id, ouvertA).sommeilEnCours;
+      /* Un enfant propre n'a pas de couche à noter. Propre le jour : on le propose sans le cocher d'office. */
+      const propre = genre === "couche" && !existant && enfant.proprete === "propre", jourSec = genre === "couche" && enfant.proprete === "jour" && !R.estLaNuit(enfant, ouvertA);
+      const hors = dort || propre;
       const details = commun || s.details(enfant, existant, deplie, prerempli, types);
-      const choisi = el("input", { type: "checkbox", checked: !dort && (seul || !ecartes.has(enfant.id) && (!s.sensible || selection().length < actifs().length)), disabled: dort });
+      const choisi = el("input", { type: "checkbox", checked: !hors && (seul || !jourSec && !ecartes.has(enfant.id) && (!s.sensible || selection().length < actifs().length)), disabled: hors });
       const note = el("input", { type: "text", maxLength: 300, autocomplete: "off", value: existant ? details.note ?? existant.note : "" });
       const bloc = { enfant, details, note, choisi: () => choisi.checked };
       const copier = !existant && !seul && details.copierVers && lien("Copier vers les autres", () => {
@@ -855,10 +885,10 @@
         annoncer("Copié vers les autres enfants choisis.");
       });
       const corps = el("div", { className: "pile" }, !commun && details.noeud, champ("Note (facultatif)", note), copier);
-      bloc.puce = el("label", { className: "puce c-" + enfant.couleur }, choisi, badge(enfant), el("span", {}, enfant.prenom + (dort ? " (dort déjà)" : "")));
+      bloc.puce = el("label", { className: "puce c-" + enfant.couleur }, choisi, badge(enfant), el("span", {}, enfant.prenom + (dort ? " (dort déjà)" : propre ? " (propre)" : "")));
       bloc.noeud = el("section", { className: "bloc teinte c-" + enfant.couleur },
         el("div", { className: "coche" }, badge(enfant), el("strong", {}, enfant.prenom), seul && dort && el("span", { className: "doux" }, "dort déjà")), corps);
-      const voir = () => { bloc.noeud.hidden = !choisi.checked && !seul; corps.hidden = dort; };
+      const voir = () => { bloc.noeud.hidden = !choisi.checked && !seul; corps.hidden = hors; };
       choisi.addEventListener("change", () => { voir(); prevenir(); });
       voir();
       return bloc;
@@ -1017,6 +1047,7 @@
     if (e.type === "medicament") return [d.nom, texteDose(d)];
     if (e.type === "soin") return [d.nom, "soin"];
     if (e.type === "loisir") return [nomActivite(d), d.minutes ? R.duree(d.minutes * 60000) : "loisir"];
+    if (e.type === "pot") return ["Petit pot : " + ([d.urine && "urine", d.selles && "selles"].filter(Boolean).join(" et ") || "rien cette fois"), ""];
     if (e.type === "etape") return [nomEtape(e), "moment important"];
     if (e.type === "visite") {
       const la = [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE)].filter((c) => d[c] !== undefined && d[c] !== null);
@@ -1144,7 +1175,7 @@
   function ouvrirLaitSelles(enfant, evts) {
     const ids = new Set(R.changementsLait(evts).map((c) => c.id));
     const depuis = +R.decalerJour(new Date(), -30);
-    const liste = evts.filter((e) => ids.has(e.id) || e.type === "couche" && e.details.selles && Date.parse(e.debut) >= depuis);
+    const liste = evts.filter((e) => ids.has(e.id) || (e.type === "couche" || e.type === "pot") && e.details.selles && Date.parse(e.debut) >= depuis);
     ouvrirDetail("Lait et selles : " + enfant.prenom, el("div", { className: "pile" },
       el("p", { className: "doux" }, "Changements de marque, datés du premier biberon noté, et selles des 30 derniers jours. Ces dates ne prouvent pas un lien entre les deux. En cas de diarrhée ou de doute, demande un avis médical."),
       parJours(liste).map(([j, l]) => el("section", { className: "jour" }, el("h2", {}, jourLong(new Date(j + "T12:00"))), l.map(ligne)))));
@@ -1332,7 +1363,7 @@
         el("div", { className: "enfants n" + colonnesAccueil() }, actifs().map((e) => carteEnfant(e, maintenant))))];
   }
 
-  const corriger = (e) => ouvrirSaisie(R.estRepas(e) ? "repas" : e.type === "medicament" ? "soin" : e.type, e);
+  const corriger = (e) => ouvrirSaisie(R.estRepas(e) ? "repas" : e.type === "medicament" ? "soin" : e.type === "pot" ? "couche" : e.type, e);
 
   /* Les logos remplacent le texte ; leur nom reste écrit dans la légende et lu par les lecteurs d'écran. */
   const dessin24 = (t, ...formes) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, ...formes.map(([nom, a]) => svg(nom, a)));
@@ -1359,6 +1390,7 @@
     histoire: ["Histoire", (t) => dessin24(t, ["path", { d: "M3 4h18v12h-9l-5 5v-5H3Z", class: "trace" }], ["path", { d: "M7 8.5h10M7 12h6", class: "trace" }])],
     livre: ["Livre", (t) => dessin24(t, ["path", { d: "M12 6Q7 3 2 5v14q5-2 10 1Z" }], ["path", { d: "M12 6q5-3 10-1v14q-5-2-10 1Z", class: "trace" }])],
     ecran: ["Écran", (t) => dessin24(t, ["rect", { x: 2, y: 4, width: 20, height: 13, rx: 2, class: "trace" }], ["path", { d: "M10 7.5l5 3-5 3ZM8 20h8v1.5H8Z" }])],
+    pot: ["Petit pot", (t) => dessin24(t, ["path", { d: "M3 9h18l-2.5 11h-13Z" }], ["path", { d: "M2 9h20M17 9q5-6 1-7", class: "trace" }])],
     visite: ["Visite médicale", (t) => dessin24(t, ["path", { d: "M5 3v6a5 5 0 0 0 10 0V3M3.5 3H7M13 3h3.5M10 14v2a5 5 0 0 0 9.5 1.5V13", class: "trace" }], ["circle", { cx: 19.5, cy: 10.5, r: 2.5 }])],
     etape: ["Moment important", (t) => dessin24(t, ["path", { d: "M5 22V3", class: "trace" }], ["path", { d: "M5 3h15l-4 5 4 5H5Z" }])],
     autre: ["Autre", (t) => dessin24(t, ["path", { d: "M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.7L12 17.5l-5.9 3.3 1.3-6.7L2.5 9.5l6.6-.8Z", class: "trace" }])],
@@ -1399,7 +1431,7 @@
   /* Le rot n'est pas montré au départ : il reste noté, et lisible dans le détail du repas. */
   const visibles = () => logosVus.size ? choisisVus() : toutVoir ? ORDRE : ORDRE_DEPART;
   /* Les logos d'une saisie qui passent le filtre. Aucun : la saisie est cachée. */
-  const clesVues = (e, changements) => R.logosDe(e).concat(logosVus.has("lange") && e.type === "couche" ? ["lange"] : [], changements.has(e.id) ? ["marque"] : [])
+  const clesVues = (e, changements) => R.logosDe(e).concat(logosVus.has("lange") && e.type === "couche" ? ["lange"] : [], logosVus.has("pot") && e.type === "pot" && (e.details.urine || e.details.selles) ? ["pot"] : [], changements.has(e.id) ? ["marque"] : [])
     .filter((c) => visibles().includes(c));
   function ouvrirLegende() {
     const auMois = mode === "mois";
@@ -1413,14 +1445,14 @@
     };
     const un = (cle, nom, dessin) => { const b = el("button", { type: "button", className: "puce-logo", onclick: toucher(cle) }, dessin, el("span", {}, nom)); presses.push([b, cle]); return b; };
     ouvrirDetail("Que montrer ?", el("div", { className: "pile" }, !auMois && el("p", { className: "doux" }, "Touche un ou plusieurs logos."), el("div", { className: "legende" }, !auMois && [un(false, "Tout sauf rot", el("strong", { "aria-hidden": "true" }, "✱")), un(true, "Tout", el("strong", { "aria-hidden": "true" }, "✱+"))],
-      ORDRE_FILTRE.map((c) => un(c, LOGOS[c][0], logo(c, 26)))),
+      ORDRE_FILTRE.filter((c) => c !== "pot" || doc.enfants.some((e) => e.proprete) || doc.evenements.some((e) => e.type === "pot" && !e.suivi.supprimeLe)).map((c) => un(c, LOGOS[c][0], logo(c, 26)))),
     auMois && el("p", { className: "doux" }, "Le mois montre un type à la fois, pour rester lisible."),
     lien("Que veut dire chaque logo ?", () => { feuille.close(); ouvrirAide(); })));
     montrer();
   }
 
   /* Un logo suivi de sa valeur. « largeur » est une estimation, pour savoir ce qui tient dans la case. */
-  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "visite", "etape", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES, ...R.HUMEURS];
+  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "visite", "etape", "peau", "pipi", "caca", "sommeil", "lange", "pot", "rot", ...R.ACTIVITES, ...R.HUMEURS];
   const ORDRE_DEPART = ORDRE.filter((c) => c !== "rot");
   function valeur(cle, b, court) {
     if (cle === "sommeil") return b.sommeil < 3600000 ? "<1h" : Math.round(b.sommeil / 3600000) + "h";
@@ -1693,10 +1725,15 @@
     const allaite = choix("Allaité ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], !enfant || typeof enfant.allaite !== "boolean" ? "" : enfant.allaite ? "oui" : "non");
     const laitDefaut = choix("Lait proposé d'abord au biberon", [["", "Comme la dernière fois"], ["maternel", "Maternel"], ["artificiel", "Artificiel (poudre)"]], (enfant && enfant.laitDefaut) || "");
     const photo = choixPhoto(enfant, () => ({ prenom: prenom.value.trim() || "?", couleur: couleur.lire(), dateNaissance: naissance.value || null }));
+    const proprete = choix("Petit pot et propreté", [["", "Couches"], ["pot", "Petit pot et couches"], ["jour", "Propre le jour, couche la nuit"], ["propre", "Propre"]], (enfant && enfant.proprete) || "");
+    const zonePropre = el("div", { className: "pile", hidden: !(enfant && enfant.proprete) }, proprete.noeud,
+      el("p", { className: "doux" }, "« Propre » retire les couches, les pipis et les cacas à noter pour cet enfant. Rien n'est effacé, et tu peux revenir en arrière quand tu veux."));
+    const ajouterPot = bouton("Ajouter : petit pot et propreté", () => { zonePropre.hidden = false; ajouterPot.hidden = true; });
+    ajouterPot.hidden = !zonePropre.hidden;
     for (const n of [prenom, naissance, couleur.noeud]) n.addEventListener("change", photo.montrer);
     ouvrir(enfant ? "Réglages de " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
       champ("Prénom", prenom), photo.noeud, couleur.noeud, allaite.noeud,
-      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud,
+      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud, ajouterPot, zonePropre,
       champ("Date de naissance (facultatif)", naissance),
       champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
       enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
@@ -1707,7 +1744,7 @@
         : "Cet enfant est archivé : son historique reste visible. Réactiver le remet sur l'accueil."),
       enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
-      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), photo: photo.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
+      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), photo: photo.lire(), proprete: proprete.lire() || null, allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
       /* Un nouvel enfant reprend les heures déjà choisies pour les autres. */
       const modele = !enfant && actifs().find((e) => e.plages);
       if (modele) champs.plages = modele.plages;
@@ -2074,7 +2111,8 @@
   /* Les dessins et les noms viennent de LOGOS, comme partout ailleurs. Un logo ajouté là-bas doit recevoir sa phrase ici. */
   const AIDE = [
     ["Couche", "couche", { pipi: "Il y avait de l'urine dans la couche.", caca: "Il y avait des selles dans la couche.",
-      peau: "Le postérieur était rouge ou avait des boutons.", lange: "Une couche changée. Dans l'historique, le chiffre à côté compte toutes les couches du jour." }],
+      peau: "Le postérieur était rouge ou avait des boutons.", lange: "Une couche changée. Dans l'historique, le chiffre à côté compte toutes les couches du jour.",
+      pot: "Un passage sur le petit pot. Il n'apparaît que si tu l'ajoutes dans les réglages de l'enfant, sous « Petit pot et propreté ». Un enfant « propre » n'a plus de couche à noter, et son historique reste." }],
     ["Repas", "repas", { biberon: "Un biberon, au lait maternel ou artificiel. On note la quantité préparée et ce qui reste. L'app en déduit la quantité bue.",
       tetee: "Une tétée au sein. On note le sein gauche, le droit ou les deux, et si on veut la durée et comment ça s'est passé. Si on touche les deux seins, l'ordre est retenu : 1 puis 2.",
       rot: "Le bébé a fait son rot. Le bouton « Noter le rot » n'apparaît que dans le quart d'heure après le repas. Ce logo est caché au départ : pour le voir dans l'historique, touche « Filtre », puis « Tout » ou « Rot ».",
@@ -2341,6 +2379,13 @@
     dessinerVue();
     /* Les mêmes boutons sur la fiche : là, ils ne notent que pour cet enfant, sans toucher à la sélection de l'accueil. */
     barre.hidden = !accueil && vue !== "fiche";
+    const concernes = vue === "fiche" ? [enfantDe(fiche)].filter(Boolean) : actifs();
+    const boutonCouche = barre.querySelector('[data-genre="couche"]');
+    if (boutonCouche) {
+      boutonCouche.hidden = concernes.length > 0 && concernes.every((e) => e.proprete === "propre");
+      const cles = concernes.some((e) => ["pot", "jour"].includes(e.proprete)) ? ["lange", "pot"] : ["lange"];
+      boutonCouche.firstChild.replaceChildren(...cles.map((c) => logo(c, cles.length > 1 ? 21 : 30)));
+    }
     const choisis = (vue === "fiche" ? [enfantDe(fiche)] : selection()).map((e) => e.prenom);
     pourQui.hidden = actifs().length < 2;
     pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Aucun enfant choisi : touche une carte.";
@@ -2363,7 +2408,11 @@
   }
 
   function saisirDepuisBarre(genre) {
-    if (vue !== "fiche") return ouvrirSaisie(genre);
+    if (vue !== "fiche") {
+      const choisis = selection();
+      if (genre === "couche" && choisis.length && choisis.every((e) => e.proprete === "propre")) return annoncer(new Intl.ListFormat("fr").format(choisis.map((e) => e.prenom)) + (choisis.length > 1 ? " sont propres" : " est propre") + " : pas de couche à noter.");
+      return ouvrirSaisie(genre);
+    }
     const enfant = enfantDe(fiche);
     /* S'il dort déjà, « Sommeil » ouvre ce sommeil pour noter le réveil. */
     const enCours = genre === "sommeil" && R.resumeEnfant(doc.evenements, enfant.id, new Date()).sommeilEnCours;
@@ -2373,7 +2422,7 @@
   async function demarrer() {
     /* Le même logo que dans l'historique et la frise, avec un mot court. Le nom complet reste lu à voix haute. */
     barre.append(pourQui, el("div", { className: "rang" }, [["couche", "Couche"], ["repas", "Repas"], ["sommeil", "Sommeil"], ["loisir", "Loisir"], ["humeur", "Humeur"], ["soin", "Soin", "Soin, température, médicament"]]
-      .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "aria-label": "+ " + (nom || mot), onclick: () => saisirDepuisBarre(genre) },
+      .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "data-genre": genre, "aria-label": "+ " + (nom || mot), onclick: () => saisirDepuisBarre(genre) },
         el("span", { className: "logos" }, LOGOS_GENRE[genre].map((c) => logo(c, [0, 30, 23, 16][LOGOS_GENRE[genre].length]))), el("span", {}, mot)))));
     try {
       if (!(await recharger())) {

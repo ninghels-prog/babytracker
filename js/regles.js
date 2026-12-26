@@ -9,7 +9,9 @@
   const VERSION_FORMAT = 2;
   const COLLECTIONS = ["fratries", "enfants", "personnes", "acces", "appareils", "soins", "evenements"];
   const COULEURS = ["orange", "bleu", "vert", "violet", "rose", "ocre"];
-  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape"];
+  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot"];
+  /* Absent : couches. « jour » : propre le jour, couche la nuit. « propre » : plus de suivi des pipis et des cacas, sans rien effacer. */
+  const PROPRETES = ["pot", "jour", "propre"];
   const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "ecran", "autre"];
   /* Mesures gardées en nombres entiers : grammes et millimètres. [plus petite valeur, plus grande, message] */
   const MESURES = {
@@ -166,18 +168,20 @@
   /* La plage en cours, commencée aujourd'hui ou hier, sinon null. */
   const plageEnCours = (plage, maintenant) => [0, -1].map((n) => plageDuJour(plage, decalerJour(maintenant, n))).find((p) => p.de <= +maintenant && +maintenant < p.a) || null;
   const estLaNuit = (enfant, maintenant) => !!plageEnCours(plagesDe(enfant).nuit, maintenant);
-  const estGenre = (genre) => (e) => genre === "repas" ? estRepas(e) : e.type === genre;
+  const estGenre = (genre) => (e) => genre === "repas" ? estRepas(e) : genre === "couche" ? e.type === "couche" || e.type === "pot" : e.type === genre;
   /* Première saisie d'un genre qui touche la plage. Un dodo commencé avant compte aussi. */
   const noteDans = (evenements, enfantId, genre, p, maintenant) => vivants(evenements).filter((e) => e.enfantId === enfantId && estGenre(genre)(e) && debut(e) < p.a && debut(e) <= +maintenant &&
     (debut(e) >= p.de || genre === "sommeil" && finVue(e, maintenant) > p.de)).sort((x, y) => debut(x) - debut(y))[0] || null;
 
+  /* Les habitudes qui ont encore un sens : rien sur les couches pour un enfant propre, ni le jour s'il est propre le jour. */
+  const habitudesUtiles = (enfant, laNuit) => (enfant.habitudes || []).filter((h) => (h.prevoir !== "couche" && h.apres !== "couche") || !["jour", "propre"].includes(enfant.proprete) || enfant.proprete === "jour" && laNuit(h));
   /* La journée organisée par les habitudes à heure fixe : chaque moment, ce qui y est prévu et ce qui est noté. */
   function journee(evenements, enfant, maintenant) {
     const plages = plagesDe(enfant);
     return MOMENTS.map((moment) => {
       const enCours = plageEnCours(plages[moment], maintenant), p = enCours || plageDuJour(plages[moment], maintenant);
       return { moment, de: p.de, a: p.a, enCours: !!enCours, passe: p.a <= +maintenant,
-        prevus: (enfant.habitudes || []).filter((h) => h.moment === moment).map((h) => ({ habitude: h, note: noteDans(evenements, enfant.id, h.prevoir, p, maintenant) })) };
+        prevus: habitudesUtiles(enfant, (h) => h.moment === "nuit").filter((h) => h.moment === moment).map((h) => ({ habitude: h, note: noteDans(evenements, enfant.id, h.prevoir, p, maintenant) })) };
     }).filter((m) => m.prevus.length).sort((x, y) => x.de - y.de);
   }
 
@@ -190,7 +194,7 @@
   function attentes(evenements, enfant, maintenant) {
     const est = (genre) => (e) => estGenre(genre)(e) && debut(e) <= +maintenant;
     const plages = plagesDe(enfant);
-    return (enfant.habitudes || []).filter((h) => {
+    return habitudesUtiles(enfant, () => estLaNuit(enfant, maintenant)).filter((h) => {
       const p = h.moment && plageEnCours(plages[h.moment], maintenant);
       if (h.moment && !p) return false;
       if (!h.apres) return !noteDans(evenements, enfant.id, h.prevoir, p, maintenant);
@@ -317,6 +321,7 @@
     if (["sommeil", "temperature", "medicament", "soin", "visite", "etape"].includes(e.type)) return [e.type];
     if (e.type === "loisir") return [d.activite];
     if (e.type === "humeur") return [d.humeur];
+    if (e.type === "pot") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["pot"];
     if (e.type === "couche") return [d.urine && "pipi", d.selles && "caca", (d.posterieurRougeur > 0 || d.posterieurBoutons > 0) && "peau"].filter(Boolean);
     return [e.type === "biberon" ? "biberon" : "tetee", d.rot === "oui" && "rot"].filter(Boolean);
   }
@@ -324,12 +329,13 @@
   /* Nombre de chaque chose pour un jour. Le sommeil est une durée, coupée à minuit. */
   const bilanJour = (evenements, jour, maintenant) => bilanEntre(evenements, decalerJour(jour, 0), decalerJour(jour, 1), maintenant);
   function bilanEntre(evenements, de, a, maintenant) {
-    const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
+    const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, pot: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
     r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
     for (const k of [...ACTIVITES, ...HUMEURS]) r[k] = 0;
     for (const e of evenements) {
       if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
-      for (const l of logosDe(e)) r[l]++;
+      for (const l of logosDe(e)) if (l !== "pot") r[l]++;
+      if (e.type === "pot") r.pot++;
       if (e.type === "couche") r.lange++;
       if (e.type === "temperature") r.tempMax = Math.max(r.tempMax ?? 0, e.details.valeur);
       if (e.type === "biberon") r.ml += e.details.mlBus;
@@ -438,6 +444,7 @@
       const erreur = erreurDose(d);
       if (erreur) return erreur;
     }
+    if (e.type === "pot" && (typeof d.urine !== "boolean" || typeof d.selles !== "boolean")) return "Le petit pot n'est pas valable.";
     if (e.type === "visite") {
       const vide = (v) => v === undefined || v === null;
       for (const [c, [min, max, message]] of Object.entries(MESURES)) if (!vide(d[c]) && !(c === "pointure" ? typeof d[c] === "number" && Number.isInteger(d[c] * 2) && d[c] >= min && d[c] <= max : entier(d[c], min, max))) return message;
@@ -490,7 +497,7 @@
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !photoValide(e.photo) || !plagesValides(e.plages) ||
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !photoValide(e.photo) || !plagesValides(e.plages) || ![undefined, null, ...PROPRETES].includes(e.proprete) ||
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
@@ -609,5 +616,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });

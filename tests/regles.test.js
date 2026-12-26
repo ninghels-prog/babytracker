@@ -189,7 +189,7 @@ test("bilan du jour : couches, repas et rots", () => {
   const rot = a(bib("a", "lea", 0, 100, 80)); rot.details.rot = "oui";
   const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
     a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
-  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
+  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, pot: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
     jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
   assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
 });
@@ -472,4 +472,18 @@ test("moments importants : une première fois ne se propose qu'une fois, le coif
   assert.ok(!o.includes("mot") && o.includes("coiffeur") && o.includes("pas") && o.includes("autre"));
   assert.ok(R.etapesOffertes(l, "tom").includes("mot"));
   assert.deepEqual(l.map((x) => R.premierCoiffeur(l, x)).slice(0, 2), [true, false]);
+});
+
+test("propreté : petit pot compté à part, habitudes de couche retirées", () => {
+  const T = (h) => new Date(`2026-12-26T${h}:00+01:00`);
+  const pot = (urine, selles) => evt("p", "lea", "pot", 1, { urine, selles });
+  assert.equal(R.erreurEvenement(pot(false, false)), null); assert.ok(R.erreurEvenement(pot("oui", false)));
+  assert.deepEqual([R.logosDe(pot(true, true)), R.logosDe(pot(false, false))], [["pipi", "caca"], ["pot"]]);
+  const b = R.bilanEntre([pot(true, false)], 0, Infinity, T("12:00")); assert.deepEqual([b.pot, b.pipi, b.lange], [1, 1, 0]);
+  const e = (proprete) => ({ id: "lea", proprete, habitudes: [{ prevoir: "couche", moment: "midi" }, { prevoir: "couche", moment: "nuit" }, { prevoir: "repas", moment: "midi" }] });
+  const n = (p, h) => R.attentes([], e(p), T(h)).map((x) => x.prevoir).join();
+  assert.deepEqual([null, "pot", "jour", "propre"].map((p) => n(p, "12:00")), ["couche,repas", "couche,repas", "repas", "repas"]);
+  assert.deepEqual([n("jour", "23:00"), n("propre", "23:00")], ["couche", ""]);
+  assert.deepEqual(R.journee([], e("jour"), T("12:00")).map((m) => m.prevus.length), [1, 1]);
+  assert.equal(R.journee([], e("propre"), T("12:00")).length, 1);
 });
