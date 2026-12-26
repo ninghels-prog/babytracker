@@ -1,0 +1,1425 @@
+(function () {
+  "use strict";
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou;
+  const stockage = self.Stockage.stockageLocal("babytracker-multi");
+  const ecran = document.getElementById("ecran");
+  const barre = document.getElementById("actions");
+  const annonce = document.getElementById("annonce");
+  const feuille = document.getElementById("feuille");
+
+  let doc = null, meta = null;
+  const ecartes = new Set(); /* enfants décochés sur l'accueil ; vide = tous sélectionnés */
+  let ouvert = false; /* vrai quand le code admin vient d'être donné ; se referme en changeant d'écran */
+  let vue = "accueil", fiche = null, horsVue = new Set(), joursVisibles = 7;
+  let mode = "jour", jourVu = R.decalerJour(new Date(), 0), logoVu = null;
+
+  /* ---------- Outils ---------- */
+
+  /* Tout texte passe par des nœuds de texte, jamais par du HTML : un prénom
+     ou une note importés ne peuvent donc pas exécuter de code. */
+  function el(nom, props, ...enfants) {
+    const n = document.createElement(nom);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else if (k in n && k !== "list" && k !== "form") n[k] = v;
+      else n.setAttribute(k, v === true ? "" : v);
+    }
+    n.append(...enfants.flat().filter((e) => e !== null && e !== undefined && e !== false));
+    return n;
+  }
+  const bouton = (texte, action, classe) => el("button", { type: "button", className: "bouton " + (classe || ""), onclick: action }, texte);
+  const lien = (texte, action) => el("button", { type: "button", className: "lien", onclick: action }, texte);
+  const badge = (e) => el("span", { className: "badge c-" + e.couleur, "aria-hidden": "true" }, Array.from(e.prenom.trim())[0].toUpperCase());
+  function svg(nom, attributs, ...enfants) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", nom);
+    for (const [k, v] of Object.entries(attributs || {})) n.setAttribute(k, v);
+    n.append(...enfants);
+    return n;
+  }
+  const actifs = () => doc.enfants.filter((e) => e.statut === "actif");
+  const responsables = () => doc.personnes.filter((p) => !p.suivi.supprimeLe);
+  const responsable = () => doc.personnes.find((p) => p.id === meta.personneId) || responsables()[0];
+  const estAdmin = (p) => R.admins(doc).some((x) => x.id === (p || responsable()).id);
+  const selection = () => actifs().filter((e) => !ecartes.has(e.id));
+  const enfantDe = (id) => doc.enfants.find((e) => e.id === id);
+  const heure = (iso) => new Date(iso).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+  const pourChamp = (date) => R.versIso(date).slice(0, 16);
+  const depuisChamp = (v) => { const d = new Date(v); return v && !Number.isNaN(+d) ? R.versIso(d) : ""; };
+  /* Le champ ne montre pas les secondes : sans modification, on garde l'heure exacte. */
+  const lireHeure = (champ, origine) => origine && champ.value === pourChamp(origine) ? origine : depuisChamp(champ.value);
+
+  let minuterie;
+  function annoncer(texte, annuler, preciser) {
+    clearTimeout(minuterie);
+    annonce.replaceChildren(el("span", {}, texte));
+    if (preciser) annonce.append(lien("Préciser", () => { annonce.hidden = true; preciser(); }));
+    if (annuler) annonce.append(lien("Annuler", async () => { annonce.hidden = true; await annuler(); }));
+    annonce.hidden = false;
+    minuterie = setTimeout(() => { annonce.hidden = true; }, annuler ? 10000 : 5000);
+  }
+
+  /* On écrit d'abord sur l'appareil, et l'écran ne change que si l'écriture a réussi. */
+  async function appliquer(changements, nouvelleMeta) {
+    try {
+      await stockage.enregistrer(changements, nouvelleMeta);
+    } catch (e) {
+      console.error(e);
+      throw new Error("L'enregistrement a échoué : rien n'a été sauvegardé. Vérifie l'espace libre du téléphone, puis réessaie.");
+    }
+    if (nouvelleMeta) meta = nouvelleMeta;
+    for (const { collection, objet } of changements) {
+      const i = doc[collection].findIndex((o) => o.id === objet.id);
+      if (i < 0) doc[collection].push(objet); else doc[collection][i] = objet;
+    }
+    afficher();
+  }
+  async function essayer(action) {
+    try { await action(); } catch (e) { annoncer(e.message); }
+  }
+  const changer = (evenements) => appliquer(evenements.map((objet) => ({ collection: "evenements", objet })));
+  const reviser = (e, changements) => R.reviser(e, changements, meta, new Date());
+  const courant = (e) => doc.evenements.find((x) => x.id === e.id);
+
+  /* ---------- Feuille de saisie ---------- */
+
+  function ouvrir(titre, contenu, valider, options) {
+    const o = options || {};
+    const erreur = el("p", { className: "erreur", role: "alert", hidden: true });
+    let occupe = false;
+    const form = el("form", {
+      noValidate: true,
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        if (occupe) return;
+        occupe = true;
+        erreur.hidden = true;
+        try {
+          await valider();
+          feuille.close();
+        } catch (e) {
+          erreur.textContent = e.message;
+          erreur.hidden = false;
+        } finally { occupe = false; }
+      }
+    }, el("h1", { id: "feuille-titre", tabIndex: -1, autofocus: true }, titre), contenu,
+      el("div", { className: "pied" }, erreur,
+        el("div", { className: "rang" },
+          bouton("Fermer", () => feuille.close()),
+          o.supprimer && bouton(o.texteSupprimer || "Supprimer", () => essayer(async () => { await o.supprimer(); feuille.close(); }), "danger"),
+          el("button", { type: "submit", className: "bouton principal" }, o.action || "Enregistrer"))));
+    feuille.replaceChildren(form);
+    if (!feuille.open) feuille.showModal();
+    feuille.scrollTop = 0;
+  }
+
+  const champ = (libelle, controle) => el("label", { className: "champ" }, el("span", {}, libelle), controle);
+
+  function choix(legende, valeurs, valeur, auChangement) {
+    const nom = R.nouvelId("choix");
+    const f = el("fieldset", {}, el("legend", {}, legende), el("div", { className: "choix" },
+      valeurs.map(([v, texte]) => el("label", {},
+        el("input", { type: "radio", name: nom, value: v, checked: v === valeur, onchange: () => auChangement && auChangement() }),
+        el("span", {}, texte)))));
+    return {
+      noeud: f,
+      lire: () => { const c = f.querySelector("input:checked"); return c ? c.value : ""; },
+      ecrire: (v) => { for (const i of f.querySelectorAll("input")) i.checked = i.value === v; }
+    };
+  }
+
+  /* Nombre saisi au clavier, par boutons, ou avec un curseur si « echelle » est donnée.
+     Le clavier reste exact au ml près, quel que soit le pas du curseur. */
+  function nombre(libelle, valeur, pasInitial, auChangement, avecCurseur) {
+    let pas = pasInitial;
+    const entree = el("input", { type: "text", inputMode: "numeric", autocomplete: "off", value: valeur === null ? "" : String(valeur), "aria-label": libelle, oninput: () => auChangement && auChangement() });
+    const curseur = avecCurseur && el("input", { type: "range", className: "curseur", min: "0", "aria-label": libelle + " : curseur", oninput: () => { entree.value = curseur.value; auChangement(); } });
+    const bouger = (sens) => {
+      const n = parseInt(entree.value, 10) || 0;
+      entree.value = String(Math.max(0, n + sens * pas));
+      if (auChangement) auChangement();
+    };
+    const lire = () => { const t = entree.value.trim(); return t === "" ? null : /^\d+$/.test(t) ? Number(t) : NaN; };
+    return {
+      noeud: el("div", { className: "champ" }, el("span", {}, libelle), el("div", { className: "pas" },
+        el("button", { type: "button", "aria-label": libelle + " : moins", onclick: () => bouger(-1) }, "−"),
+        entree,
+        el("button", { type: "button", "aria-label": libelle + " : plus", onclick: () => bouger(1) }, "+")), curseur),
+      /* vide -> null, saisie illisible -> NaN (refusée ensuite par les règles) */
+      lire,
+      ecrire: (v) => { entree.value = v === null || Number.isNaN(v) ? "" : String(v); },
+      echelle(e) {
+        pas = e.pas;
+        curseur.max = String(e.max);
+        curseur.step = String(e.pas);
+        curseur.value = String(lire() || 0);
+        curseur.setAttribute("aria-valuetext", (lire() || 0) + " ml");
+      }
+    };
+  }
+
+  /* Jauge facultative de 1 à 5. Tant qu'on n'y touche pas, rien n'est enregistré. */
+  const NIVEAUX = ["Très peu", "Peu", "Moyen", "Beaucoup", "Énormément"];
+  function jauge(libelle, valeur, petite, grande, options) {
+    const { min, noms, auChangement } = Object.assign({ min: 1, noms: NIVEAUX }, options);
+    let v = valeur ?? null;
+    const curseur = el("input", { type: "range", className: "curseur", min: String(min), max: "5", step: "1", "aria-label": libelle });
+    const etat = el("strong", {});
+    const effacer = lien("Effacer", () => { v = null; montrer(); });
+    const montrer = () => {
+      curseur.value = String(v ?? (min ? 3 : 0));
+      curseur.classList.toggle("vide", v === null);
+      etat.textContent = v === null ? "Non précisé" : noms[v - min];
+      curseur.setAttribute("aria-valuetext", etat.textContent);
+      effacer.hidden = v === null;
+      if (auChangement) auChangement(v);
+    };
+    const poser = () => { v = Number(curseur.value); montrer(); };
+    curseur.addEventListener("input", poser);
+    curseur.addEventListener("click", poser); /* toucher le milieu ne déclenche pas « input » */
+    montrer();
+    return {
+      noeud: el("div", { className: "champ jauge" }, el("span", {}, libelle),
+        el("div", { className: "glissiere" }, petite, curseur, grande), el("div", { className: "etat" }, etat, effacer)),
+      lire: () => v, ecrire: (n) => { v = n; montrer(); }
+    };
+  }
+
+  const ROUGEURS = ["Aucune", "Très légère", "Légère", "Moyenne", "Forte", "Très forte"];
+  const BOUTONS = ["Aucun", ...NIVEAUX];
+
+  const goutte = (taille) => svg("svg", { viewBox: "0 0 24 30", width: taille * 0.8, height: taille, class: "goutte", "aria-hidden": "true" },
+    svg("path", { d: "M12 1C12 1 2 13 2 20a10 9 0 0 0 20 0C22 13 12 1 12 1Z" }));
+
+  const caca = (taille) => svg("svg", { viewBox: "0 0 40 36", width: taille * 1.1, height: taille, class: "caca", "aria-hidden": "true" },
+    svg("path", { d: "M21 1c1 5 8 5 8 11 0 1 0 2-1 3 5 0 7 7 3 10 6 0 7 10 0 10H9c-7 0-6-10 0-10-4-3-2-10 3-10-2-7 8-7 9-14Z" }),
+    svg("circle", { cx: 15, cy: 22, r: 2.6 }), svg("circle", { cx: 25, cy: 22, r: 2.6 }), svg("path", { d: "M14 28q6 5 12 0Z", class: "sourire" }));
+
+  /* Zone grise abstraite : ni corps, ni couleur de peau. La rougeur s'intensifie,
+     les boutons deviennent plus nombreux et plus gros. */
+  const POINTS = [[50, 42], [92, 58], [70, 30], [36, 62], [106, 36], [72, 66], [28, 40], [88, 24], [56, 76], [112, 62], [48, 22], [90, 78], [22, 54], [70, 50], [108, 48]];
+  function zonePeau(largeur) {
+    const rouge = svg("rect", { x: 4, y: 4, width: 132, height: 92, rx: 40, class: "rougeur" });
+    const points = svg("g", { class: "points" });
+    return {
+      noeud: svg("svg", { viewBox: "0 0 140 100", width: largeur, height: largeur / 1.4, class: "peau", "aria-hidden": "true" },
+        svg("rect", { x: 4, y: 4, width: 132, height: 92, rx: 40, class: "neutre" }), rouge, points),
+      montrer(rougeur, boutons) {
+        rouge.setAttribute("opacity", (rougeur || 0) * 0.17);
+        points.replaceChildren(...POINTS.slice(0, (boutons || 0) * 3).map(([cx, cy]) => svg("circle", { cx, cy, r: 2.5 + boutons * 0.7 })));
+      }
+    };
+  }
+  const vignette = (rougeur, boutons) => { const z = zonePeau(36); z.montrer(rougeur, boutons); return z.noeud; };
+
+  /* Visage de bébé : bouche ouverte (a encore faim) ou yeux fermés et sourire (repu). */
+  function bebe(repu) {
+    const yeux = repu ? [svg("path", { d: "M10 19q3 3 6 0M24 19q3 3 6 0" })]
+      : [svg("circle", { cx: 13, cy: 19, r: 1.6, class: "plein" }), svg("circle", { cx: 27, cy: 19, r: 1.6, class: "plein" })];
+    return svg("svg", { viewBox: "0 0 40 40", width: 40, height: 40, class: "bebe", "aria-hidden": "true" },
+      svg("circle", { cx: 20, cy: 21, r: 16 }), svg("path", { d: "M20 5q-1-5 4-3" }), ...yeux,
+      repu ? svg("path", { d: "M14 26q6 6 12 0" }) : svg("ellipse", { cx: 20, cy: 28, rx: 3, ry: 4, class: "plein" }));
+  }
+
+  /* Biberon gradué : le lait restant est plein, le lait bu est en clair. */
+  function dessinBiberon() {
+    const id = R.nouvelId("clip");
+    const HAUT = 76, BAS = 192, corps = { x: 14, y: 54, width: 82, height: 140, rx: 16 };
+    const bu = svg("rect", { x: 14, width: 82, class: "lait-bu" });
+    const reste = svg("rect", { x: 14, width: 82, class: "lait-reste" });
+    const traits = svg("g", { class: "traits" });
+    const noeud = svg("svg", { viewBox: "0 0 110 200", class: "biberon", "aria-hidden": "true" },
+      svg("clipPath", { id }, svg("rect", corps)),
+      svg("path", { d: "M38 38q0-10 9-14q1-14 8-16q7 2 8 16q9 4 9 14Z", class: "tetine" }),
+      svg("rect", { x: 26, y: 38, width: 58, height: 15, rx: 4, class: "bague" }),
+      svg("g", { "clip-path": "url(#" + id + ")" }, bu, reste), svg("rect", Object.assign({ class: "corps" }, corps)), traits);
+    const y = (ml, max) => BAS - (BAS - HAUT) * Math.min(ml, max) / max;
+    return {
+      noeud,
+      montrer(prepare, restant, e) {
+        const yp = y(prepare, e.max), yr = y(Math.min(restant, prepare), e.max);
+        bu.setAttribute("y", yp); bu.setAttribute("height", yr - yp);
+        reste.setAttribute("y", yr); reste.setAttribute("height", restant > 0 ? 200 - yr : 0);
+        if (restant <= 0) bu.setAttribute("height", prepare > 0 ? 200 - yp : 0);
+        traits.replaceChildren();
+        for (let ml = e.trait; ml <= e.max; ml += e.trait) {
+          const t = svg("text", { x: 90, y: y(ml, e.max) + 4, "text-anchor": "end" });
+          t.textContent = String(ml);
+          traits.append(svg("path", { d: "M16 " + y(ml, e.max) + "h22" }), t);
+        }
+      }
+    };
+  }
+
+  const coche = (libelle, valeur) => {
+    const c = el("input", { type: "checkbox", checked: !!valeur });
+    return { noeud: el("label", { className: "coche" }, c, el("span", {}, libelle)), lire: () => c.checked, ecrire: (v) => { c.checked = v; } };
+  };
+
+  /* Un lait choisi grise l'autre, pour éviter un appui par erreur. « Changer » libère le choix. */
+  function choixLait(valeur, auChangement) {
+    const c = choix("Lait", Object.entries({ maternel: "Maternel", artificiel: "Artificiel (poudre)" }), valeur, () => montrer());
+    const changer = lien("Changer de lait", () => { c.ecrire(""); montrer(); c.noeud.querySelector("input").focus(); });
+    const montrer = () => {
+      const v = c.lire();
+      for (const i of c.noeud.querySelectorAll("input")) i.disabled = v !== "" && i.value !== v;
+      changer.hidden = v === "";
+      auChangement();
+    };
+    c.noeud.append(changer);
+    return { noeud: c.noeud, lire: c.lire, ecrire(v) { c.ecrire(v); montrer(); }, montrer };
+  }
+
+  /* Détails d'un repas pour un enfant. */
+  function detailsRepas(enfant, existant) {
+    const bib = existant && existant.type === "biberon" ? existant : R.dernier(doc.evenements, enfant.id, (e) => e.type === "biberon");
+    const propose = R.repasPropose(enfant, responsable().allaite, R.dernier(doc.evenements, enfant.id, R.estRepas), bib);
+    const d = existant ? existant.details : {};
+    const bu = el("p", { className: "bu" });
+    const dessin = dessinBiberon();
+    const calcul = () => {
+      const p = prepare.lire();
+      const r = reste.lire();
+      const e = R.echelleBiberon(enfant, existant ? existant.debut : new Date(), p || 0);
+      prepare.echelle(e); reste.echelle(e);
+      dessin.montrer(p || 0, r || 0, e);
+      const ok = p !== null && !Number.isNaN(p) && !Number.isNaN(r) && (r || 0) <= p;
+      bu.textContent = ok ? "Bu : " + R.mlBus(p, r || 0) + " ml" + (lait.lire() ? " de " + LAITS[lait.lire()] : "") : "Bu : –";
+    };
+    const prepare = nombre("Préparé (ml)", bib ? bib.details.mlProposes : null, 10, calcul, true);
+    const reste = nombre("Reste dans le biberon (ml)", existant && existant.type === "biberon" ? d.mlProposes - d.mlBus : 0, 10, calcul, true);
+    const lait = choixLait(existant && existant.type === "biberon" ? nomDe(LAITS, d.lait) && d.lait : propose.lait, () => calcul());
+    const tetee = existant && existant.type === "allaitement" ? d : {};
+    const gauche = nombre("Sein gauche (min, facultatif)", tetee.minGauche ?? null, 1);
+    const droite = nombre("Sein droit (min, facultatif)", tetee.minDroite ?? null, 1);
+    const ressenti = jauge("A tété (à ton impression, facultatif)", tetee.quantiteTetee, bebe(false), bebe(true));
+    const rot = choix("Rot (facultatif)", [["", "Non noté"], ["oui", "Fait"], ["non", "Pas de rot"]], d.rot || "");
+    const regurgite = coche("A régurgité", d.regurgite);
+    const zoneB = el("div", { className: "pile" }, el("div", { className: "avec-biberon" }, dessin.noeud, el("div", { className: "pile" }, prepare.noeud, reste.noeud, bu)),
+      el("p", { className: "doux" }, "La graduation suit la taille des biberons selon l'âge. Ce n'est pas une quantité conseillée."), lait.noeud);
+    const zoneT = el("div", { className: "pile" }, ressenti.noeud, el("div", { className: "deux" }, gauche.noeud, droite.noeud));
+    const voir = () => { zoneB.hidden = type.lire() !== "biberon"; zoneT.hidden = !zoneB.hidden; };
+    /* Enfant noté « non allaité » : la tétée n'est plus proposée, sauf pour corriger une ancienne saisie. */
+    const sansTetee = enfant.allaite === false && !(existant && existant.type === "allaitement");
+    const type = choix("Repas", sansTetee ? [["biberon", "Biberon"]] : [["biberon", "Biberon"], ["allaitement", "Tétée"]], existant ? existant.type : propose.type, voir);
+    voir(); lait.montrer();
+    const champs = { type, prepare, reste, lait, ressenti, gauche, droite };
+    return {
+      noeud: el("div", { className: "pile" }, type.noeud, zoneB, zoneT, rot.noeud, regurgite.noeud),
+      copierVers(autre) {
+        /* Un enfant non allaité garde son biberon et son lait : on ne lui copie que les quantités. */
+        const garder = autre.sansTetee ? ["type", "lait"] : [];
+        for (const k in champs) if (!garder.includes(k)) autre.champs[k].ecrire(champs[k].lire());
+        autre.actualiser();
+      },
+      champs, sansTetee, actualiser() { voir(); calcul(); },
+      lire() {
+        const t = type.lire();
+        if (t === "allaitement") return { type: t, details: { minGauche: gauche.lire(), minDroite: droite.lire(), quantiteTetee: ressenti.lire(), rot: rot.lire() || null, regurgite: regurgite.lire() } };
+        const p = prepare.lire();
+        return { type: t, details: { lait: lait.lire() || null, mlProposes: p, mlBus: p === null ? null : R.mlBus(p, reste.lire() ?? 0), rot: rot.lire() || null, regurgite: regurgite.lire() } };
+      }
+    };
+  }
+
+  function detailsCouche(enfant, existant) {
+    const d = existant ? existant.details : {};
+    const urine = coche("Urine", existant ? d.urine : true);
+    const quantite = jauge("Quantité d'urine (facultatif)", d.quantiteUrine, goutte(16), goutte(38));
+    const selles = coche("Selles", d.selles);
+    const quantiteSelles = jauge("Quantité de selles (facultatif)", d.quantiteSelles, caca(16), caca(38));
+    const aspect = choix("Aspect des selles", [["", "Non précisé"], ["liquide", "Liquide"], ["molle", "Molle"], ["dure", "Dure"]], d.aspect || "");
+    const zone = zonePeau(140);
+    const vus = {};
+    const suivre = (cle) => (v) => { vus[cle] = v; zone.montrer(vus.rougeur, vus.boutons); };
+    const rougeur = jauge("Rougeur", d.posterieurRougeur, vignette(0, 0), vignette(5, 0), { min: 0, noms: ROUGEURS, auChangement: suivre("rougeur") });
+    const boutons = jauge("Boutons", d.posterieurBoutons, vignette(0, 1), vignette(0, 5), { min: 0, noms: BOUTONS, auChangement: suivre("boutons") });
+    const posterieur = el("details", { open: [d.posterieurRougeur, d.posterieurBoutons].some((n) => n !== undefined && n !== null) },
+      el("summary", {}, "Aspect du postérieur (facultatif)"),
+      el("div", { className: "pile" }, el("div", { className: "apercu" }, zone.noeud), rougeur.noeud, boutons.noeud,
+        el("p", { className: "doux" }, "Tu notes ce que tu vois. L'app ne pose aucun diagnostic : en cas de doute, demande un avis médical.")));
+    const voir = () => { aspect.noeud.hidden = quantiteSelles.noeud.hidden = !selles.lire(); quantite.noeud.hidden = !urine.lire(); };
+    urine.noeud.addEventListener("change", voir);
+    selles.noeud.addEventListener("change", voir);
+    voir();
+    const champs = { urine, quantite, selles, quantiteSelles, aspect };
+    return {
+      noeud: el("div", { className: "pile" }, urine.noeud, quantite.noeud, selles.noeud, quantiteSelles.noeud, aspect.noeud, posterieur),
+      champs, actualiser: voir,
+      copierVers(autre) { for (const k in champs) autre.champs[k].ecrire(champs[k].lire()); autre.actualiser(); },
+      lire: () => ({ type: "couche", details: { urine: urine.lire(), quantiteUrine: urine.lire() ? quantite.lire() : null, selles: selles.lire(), quantiteSelles: selles.lire() ? quantiteSelles.lire() : null, aspect: selles.lire() ? aspect.lire() || null : null,
+        posterieurRougeur: rougeur.lire(), posterieurBoutons: boutons.lire() } })
+    };
+  }
+
+  const PERIODES = { sieste: "Sieste", nuit: "Nuit", endormi: "Endormi" };
+  const LIEUX = { lit: "Lit", voiture: "Voiture", poussette: "Poussette", bras: "Bras" };
+  const HUMEURS = { calme: "Calme", agite: "Agité", pleurs: "En pleurs" };
+  const REVEILS = { calme: "Calme", souriant: "Souriant", agite: "Agité", pleurs: "En pleurs" };
+  const nomDe = (table, cle) => Object.hasOwn(table, cle || "") ? table[cle] : "";
+  const facultatif = (table) => [["", "Non précisé"], ...Object.entries(table)];
+
+  /* Tout est facultatif et replié, pour ne pas ralentir la saisie. */
+  function detailsSommeil(enfant, existant, deplie) {
+    const d = existant ? existant.details : {};
+    /* La qualité du réveil n'apparaît qu'une fois le réveil noté. */
+    const reveille = !!(existant && existant.fin);
+    const champs = {
+      lieu: choix("Où", facultatif(LIEUX), nomDe(LIEUX, d.lieu) && d.lieu),
+      endormissement: choix("Endormissement", facultatif(HUMEURS), nomDe(HUMEURS, d.endormissement) && d.endormissement),
+      reveil: choix("Réveil", facultatif(REVEILS), nomDe(REVEILS, d.reveil) && d.reveil)
+    };
+    return {
+      noeud: el("details", { open: !!(deplie || d.lieu || d.endormissement || d.reveil) }, el("summary", {}, "Préciser (facultatif)"),
+        el("div", { className: "pile" }, (reveille ? [champs.reveil, champs.endormissement, champs.lieu] : [champs.endormissement, champs.lieu]).map((c) => c.noeud))),
+      champs, actualiser() {},
+      copierVers(autre) { for (const k in champs) autre.champs[k].ecrire(champs[k].lire()); autre.noeud.open = true; },
+      lire: () => ({ type: "sommeil", details: { lieu: champs.lieu.lire() || null, endormissement: champs.endormissement.lire() || null, reveil: champs.reveil.lire() || null } })
+    };
+  }
+
+  /* Nombre à virgule : « 37,4 » ou « 37.4 ». Vide -> null, illisible -> NaN. */
+  const lireDecimal = (texte) => { const t = texte.trim().replace(",", "."); return t === "" ? null : /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
+  const virgule = (n) => String(n).replace(".", ",");
+  const degres = (n) => n.toFixed(1).replace(".", ",") + " °C";
+
+  const METHODES = { rectale: "Rectale", aisselle: "Aisselle", oreille: "Oreille", front: "Front" };
+  function detailsTemperature(enfant, existant) {
+    const d = existant ? existant.details : {};
+    const entree = el("input", { type: "text", inputMode: "decimal", autocomplete: "off", "aria-label": "Température (°C)", value: existant ? virgule(d.valeur) : "", oninput: () => suivre() });
+    const curseur = el("input", { type: "range", className: "curseur", min: "35", max: "42", step: "0.1", "aria-label": "Température : curseur" });
+    const suivre = () => {
+      const v = lireDecimal(entree.value);
+      curseur.classList.toggle("vide", !v);
+      curseur.value = String(v || 37);
+      curseur.setAttribute("aria-valuetext", v ? degres(v) : "Non précisé");
+    };
+    const poser = (v) => { entree.value = v.toFixed(1).replace(".", ","); suivre(); };
+    const bouger = (sens) => { const v = lireDecimal(entree.value); poser(v ? Math.max(0, v + sens * 0.1) : 37); };
+    curseur.addEventListener("input", () => poser(Number(curseur.value)));
+    suivre();
+    const methode = choix("Mesure (facultatif)", facultatif(METHODES), nomDe(METHODES, d.methode) && d.methode);
+    return {
+      noeud: el("div", { className: "pile" }, el("div", { className: "champ" }, el("span", {}, "Température (°C)"), el("div", { className: "pas" },
+        el("button", { type: "button", "aria-label": "Température : moins", onclick: () => bouger(-1) }, "−"), entree,
+        el("button", { type: "button", "aria-label": "Température : plus", onclick: () => bouger(1) }, "+")),
+      el("div", { className: "glissiere" }, logo("temperature", 26), curseur)), methode.noeud),
+      lire: () => ({ type: "temperature", details: { valeur: lireDecimal(entree.value), methode: methode.lire() || null } })
+    };
+  }
+
+  const UNITES = ["ml", "mg", "gouttes", "dose", "sachet", "suppositoire", "UI"];
+  const texteDose = (d) => d.dose === null || d.dose === undefined ? "dose non notée" : virgule(d.dose) + " " + d.unite;
+  const GENRES = { medicament: "Médicament", soin: "Soin" };
+  function detailsSoin(enfant, existant, deplie, prerempli) {
+    const d = existant ? existant.details : prerempli || {};
+    const liste = R.soinsPour(doc.soins, enfant.id);
+    const genre = choix("Que notes-tu ?", Object.entries(GENRES), existant ? existant.type : prerempli ? prerempli.genre : "medicament", () => suivre());
+    const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: d.nom || "", oninput: () => suivre() });
+    const dose = el("input", { type: "text", inputMode: "decimal", autocomplete: "off", value: d.dose ? virgule(d.dose) : "" });
+    const unites = d.unite && !UNITES.includes(d.unite) ? [...UNITES, d.unite] : UNITES;
+    const unite = el("select", {}, el("option", { value: "" }, "Unité"), unites.map((u) => el("option", { value: u, selected: u === d.unite }, u)));
+    const zoneDose = el("div", { className: "deux-serre" }, champ("Dose donnée (facultatif)", dose), champ("Unité", unite));
+    const precedent = el("p", { className: "prise", role: "status" });
+    const garder = choix("Garder ce nom dans ta liste ?", [["", "Non"], ["enfant", "Pour " + enfant.prenom], ["tous", "Pour tous"]], "");
+    const saisi = () => ({ genre: genre.lire(), nom: nom.value });
+    const connu = () => liste.some((m) => R.memeSoin(m, saisi()));
+    const puces = liste.map((m) => el("button", { type: "button", className: "bouton", onclick: () => { genre.ecrire(m.genre); nom.value = m.nom; suivre(); } }, logo(m.genre, 18), " " + m.nom));
+    const suivre = () => {
+      const n = nom.value.trim();
+      const medicament = genre.lire() === "medicament";
+      const p = n ? R.derniereFois(doc.evenements.filter((e) => !existant || e.id !== existant.id), enfant.id, genre.lire(), n) : null;
+      zoneDose.hidden = !medicament;
+      precedent.hidden = !n;
+      precedent.classList.toggle("deja", !!p && medicament);
+      precedent.textContent = p ? (medicament ? "Dernière prise pour " : "Dernière fois pour ") + enfant.prenom + " : il y a " + R.duree(Date.now() - Date.parse(p.debut)) + ", le " + new Date(p.debut).toLocaleString("fr-BE", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) + (medicament ? " (" + texteDose(p.details) + ")." : ".")
+        : (medicament ? "Aucune autre prise notée pour " : "Pas encore noté pour ") + enfant.prenom + ".";
+      garder.noeud.hidden = !n || connu() || !estAdmin();
+      puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.memeSoin(liste[i], saisi()))));
+    };
+    suivre();
+    return {
+      noeud: el("div", { className: "pile" }, !prerempli && puces.length > 0 && el("div", { className: "champ" }, el("span", {}, "Ta liste"), el("div", { className: "puces" }, puces)),
+        !prerempli && genre.noeud, champ(!prerempli && puces.length ? "Nom (choisi dans ta liste ou tapé à la main)" : "Nom", nom), precedent, zoneDose, garder.noeud),
+      lire: () => {
+        const type = genre.lire(), n = nom.value.trim(), v = lireDecimal(dose.value);
+        return { type, details: type === "soin" ? { nom: n } : { nom: n, dose: v, unite: v === null ? null : unite.value || null },
+          garder: n && !connu() && garder.lire() ? { genre: type, nom: n, enfantId: garder.lire() === "tous" ? null : enfant.id } : null };
+      }
+    };
+  }
+
+  /* ---------- Loisirs ---------- */
+
+  const nomActivite = (d) => d.activite === "autre" ? d.nom : LOGOS[d.activite][0];
+
+  /* Conseils tirés de ces deux pages, lues le 26 décembre 2026, et résumés en français.
+     Avant de changer ce texte, relire les pages et changer la date. */
+  const PAGE_UNICEF = "https://www.unicef.org/parenting/child-care/babies-need-humans-not-screens";
+  const PAGE_OMS = "https://www.who.int/news/item/24-04-2019-to-grow-up-healthy-children-need-to-sit-less-and-play-more";
+  const AVIS_ECRAN = [
+    [0, "avant 2 ans, aucun temps d'écran n'est recommandé."],
+    [2, "de 2 à 4 ans, pas plus d'une heure d'écran par jour."],
+    [5, "ces pages ne donnent pas de durée à partir de 5 ans."]
+  ];
+  function avisEcran(enfants) {
+    const lienWeb = (url, texte) => el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, texte);
+    const parTranche = AVIS_ECRAN.map(([t, avis]) => [enfants.filter((e) => R.trancheEcran(e.dateNaissance, new Date()) === t), avis]).filter(([qui]) => qui.length);
+    const sansAge = enfants.filter((e) => !e.dateNaissance);
+    const noms = (qui) => new Intl.ListFormat("fr").format(qui.map((e) => e.prenom));
+    return el("div", { className: "prise deja avis" }, el("strong", {}, "Attention aux écrans"),
+      parTranche.map(([qui, avis]) => el("p", {}, noms(qui) + " : " + avis)),
+      sansAge.length > 0 && el("p", {}, noms(sansAge) + " (âge non indiqué) : aucun écran avant 2 ans, puis pas plus d'une heure par jour de 2 à 4 ans."),
+      el("p", {}, "Les écrans peuvent gêner l'attention, la gestion de la frustration et l'apprentissage des émotions sur les visages. Lire à voix haute, jouer et échanger face à face aident l'enfant."),
+      el("p", {}, "Si tu utilises un écran, choisis un contenu de qualité et regarde-le avec l'enfant."),
+      el("p", { className: "doux" }, "Résumé fait pour cette app, d'après ", lienWeb(PAGE_UNICEF, "une page de l'UNICEF"), " et ", lienWeb(PAGE_OMS, "une page de l'OMS"),
+        " (en anglais, lues le 26 décembre 2026). Ces organisations ne sont pas liées à l'app. L'âge compte depuis la naissance."));
+  }
+
+  /* Une seule activité pour tous les enfants choisis. */
+  function detailsLoisir(existant) {
+    const d = existant ? existant.details : {};
+    let activite = d.activite || "", enfants = [];
+    const puces = R.ACTIVITES.map((a) => el("button", { type: "button", className: "puce-logo", onclick: () => { activite = a; suivre(); if (a === "autre") nom.focus(); } }, logo(a, 24), LOGOS[a][0]));
+    const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: d.nom || "" });
+    const zoneNom = champ("Quelle activité ?", nom);
+    const minutes = nombre("Durée en minutes (facultatif)", d.minutes ?? null, 5);
+    const zoneAvis = el("div", { role: "status" });
+    const suivre = () => {
+      puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.ACTIVITES[i] === activite)));
+      zoneNom.hidden = activite !== "autre";
+      zoneAvis.replaceChildren(...(activite === "ecran" && enfants.length ? [avisEcran(enfants)] : []));
+    };
+    suivre();
+    return {
+      noeud: el("div", { className: "pile" }, el("div", { className: "champ" }, el("span", {}, "Activité"), el("div", { className: "legende" }, puces)), zoneNom, zoneAvis, minutes.noeud),
+      pour: (choisis) => { enfants = choisis; suivre(); },
+      lire: () => ({ type: "loisir", details: { activite, nom: activite === "autre" ? nom.value.trim() : null, minutes: minutes.lire() } })
+    };
+  }
+
+  const SAISIES = {
+    repas: { titre: "Repas", details: detailsRepas },
+    couche: { titre: "Couche", details: detailsCouche },
+    sommeil: { titre: "Sommeil", details: detailsSommeil },
+    /* « sensible » : personne n'est coché d'office, sauf si un seul enfant est choisi sur l'accueil. */
+    temperature: { titre: "Température", details: detailsTemperature, sensible: true },
+    loisir: { titre: "Loisir", commun: detailsLoisir },
+    soin: { titre: "Soin ou médicament", details: detailsSoin, sensible: true,
+      aide: "L'app garde la trace de ce que tu donnes. Elle ne vérifie ni la dose ni le délai entre deux prises : suis la notice ou l'avis médical." }
+  };
+
+  /* Une saisie pour un ou plusieurs enfants, ou la correction d'un événement existant. */
+  function ouvrirSaisie(genre, existant, deplie, prerempli) {
+    const s = SAISIES[genre];
+    const ouvertA = new Date();
+    const enfants = existant ? [enfantDe(existant.enfantId)] : prerempli ? [prerempli.enfant] : actifs();
+    const seul = enfants.length === 1;
+    const quand = el("input", { type: "datetime-local", value: pourChamp(existant ? existant.debut : ouvertA), max: pourChamp(ouvertA) });
+    const fin = el("input", { type: "datetime-local", value: existant && existant.fin ? pourChamp(existant.fin) : "", max: pourChamp(ouvertA) });
+    const h = ouvertA.getHours();
+    const periode = choix("Période", Object.entries(PERIODES), existant && existant.details.periode ? existant.details.periode : h >= 19 || h < 6 ? "nuit" : "sieste");
+
+    /* « commun » : les mêmes détails pour tous les enfants choisis. */
+    const commun = s.commun && s.commun(existant);
+    const blocs = enfants.map((enfant) => {
+      const dort = genre === "sommeil" && !existant && !!R.resumeEnfant(doc.evenements, enfant.id, ouvertA).sommeilEnCours;
+      const details = commun || s.details(enfant, existant, deplie, prerempli);
+      const choisi = el("input", { type: "checkbox", checked: !dort && (seul || !ecartes.has(enfant.id) && (!s.sensible || selection().length === 1)), disabled: dort });
+      const note = el("input", { type: "text", maxLength: 300, autocomplete: "off", value: existant ? existant.note : "" });
+      const bloc = { enfant, details, note, choisi: () => choisi.checked };
+      const copier = !existant && !seul && details.copierVers && lien("Copier vers les autres", () => {
+        for (const b of blocs) if (b !== bloc && b.choisi()) details.copierVers(b.details);
+        annoncer("Copié vers les autres enfants choisis.");
+      });
+      const corps = el("div", { className: "pile" }, !commun && details.noeud, champ("Note (facultatif)", note), copier);
+      bloc.puce = el("label", { className: "puce c-" + enfant.couleur }, choisi, badge(enfant), el("span", {}, enfant.prenom + (dort ? " (dort déjà)" : "")));
+      bloc.noeud = el("section", { className: "bloc teinte c-" + enfant.couleur },
+        el("div", { className: "coche" }, badge(enfant), el("strong", {}, enfant.prenom), seul && dort && el("span", { className: "doux" }, "dort déjà")), corps);
+      const voir = () => { bloc.noeud.hidden = !choisi.checked && !seul; corps.hidden = dort; };
+      choisi.addEventListener("change", () => { voir(); prevenir(); });
+      voir();
+      return bloc;
+    });
+    const prevenir = () => { if (commun) commun.pour(blocs.filter((b) => b.choisi()).map((b) => b.enfant)); };
+    prevenir();
+
+    const contenu = el("div", { className: "pile" },
+      !seul && el("div", { className: "pour-qui", role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), el("div", { className: "puces" }, blocs.map((b) => b.puce))),
+      genre === "sommeil"
+        ? el("div", { className: "pile" }, el("div", { className: "deux" }, champ("Endormi à", quand), champ("Réveillé à (vide = dort encore)", fin)), periode.noeud)
+        : champ("Heure", quand),
+      commun && commun.noeud, blocs.map((b) => b.noeud), s.aide && el("p", { className: "doux" }, s.aide));
+
+    ouvrir(existant ? "Corriger : " + s.titre.toLowerCase() : s.titre, contenu, async () => {
+      const maintenant = new Date();
+      const retenus = blocs.filter((b) => b.choisi());
+      if (!retenus.length) throw new Error("Choisis au moins un enfant, en haut.");
+      const debut = lireHeure(quand, existant ? existant.debut : R.versIso(ouvertA));
+      let reveil = null;
+      if (genre === "sommeil" && fin.value) reveil = lireHeure(fin, existant && existant.fin);
+      const groupe = retenus.length > 1 ? R.nouvelId("grp") : null;
+      const aGarder = [];
+      const prets = retenus.map((b) => {
+        const lu = b.details.lire();
+        if (lu.garder && !aGarder.some((m) => R.memeSoin(m, lu.garder) && (m.enfantId === null || m.enfantId === lu.garder.enfantId))) {
+          aGarder.push(Object.assign({ id: R.nouvelId("soi") }, lu.garder, { suivi: R.suiviNeuf(meta, maintenant) }));
+        }
+        if (genre === "sommeil") lu.details.periode = periode.lire();
+        const champs = { type: lu.type, debut, fin: reveil, details: lu.details, note: b.note.value.trim() };
+        const e = existant ? reviser(courant(existant), champs)
+          : Object.assign({ id: R.nouvelId("evt"), enfantId: b.enfant.id, saisieGroupeeId: groupe }, champs, { suivi: R.suiviNeuf(meta, maintenant) });
+        const erreur = R.erreurEvenement(e, maintenant);
+        if (erreur) throw new Error(seul || existant || commun ? erreur : b.enfant.prenom + " : " + erreur);
+        if (e.type === "sommeil" && !e.fin) {
+          const autre = R.resumeEnfant(doc.evenements.filter((x) => x.id !== e.id), e.enfantId, maintenant).sommeilEnCours;
+          if (autre) throw new Error(b.enfant.prenom + " a déjà un sommeil en cours. Note d'abord son réveil.");
+        }
+        return e;
+      });
+      const avant = existant ? courant(existant) : null;
+      await appliquer([...prets.map((objet) => ({ collection: "evenements", objet })), ...aGarder.map((objet) => ({ collection: "soins", objet }))]);
+      annoncer(existant ? "Correction enregistrée." : s.titre + " : " + retenus.map((b) => b.enfant.prenom).join(", "),
+        () => essayer(() => changer(prets.map((e) => existant ? reviser(courant(e), retour(avant)) : reviser(courant(e), { supprimeLe: R.versIso(new Date()) })))));
+    }, { supprimer: existant && (async () => {
+      await changer([reviser(courant(existant), { supprimeLe: R.versIso(new Date()) })]);
+      annoncer("Saisie supprimée.", () => essayer(() => changer([reviser(courant(existant), { supprimeLe: null })])));
+    }) });
+  }
+  const retour = (e) => ({ type: e.type, debut: e.debut, fin: e.fin, details: e.details, note: e.note });
+
+  function reveiller(sommeil) {
+    return essayer(async () => {
+      const e = courant(sommeil);
+      const maintenant = new Date();
+      if (+maintenant - Date.parse(e.debut) < 1000) return;
+      await changer([reviser(e, { fin: R.versIso(maintenant) })]);
+      annoncer("Réveil noté : " + enfantDe(e.enfantId).prenom, () => essayer(() => changer([reviser(courant(e), { fin: null })])),
+        () => ouvrirSaisie("sommeil", courant(e), true));
+    });
+  }
+
+  /* Le rot vient souvent après l'enregistrement du repas : un seul geste suffit alors. */
+  function noterRot(repas) {
+    return essayer(async () => {
+      const e = courant(repas);
+      const avant = retour(e);
+      await changer([reviser(e, { details: Object.assign({}, e.details, { rot: "oui" }) })]);
+      annoncer("Rot noté : " + enfantDe(e.enfantId).prenom, () => essayer(() => changer([reviser(courant(e), avant)])));
+    });
+  }
+
+  /* ---------- Textes d'un événement ---------- */
+
+  const ROTS = { oui: "rot fait", non: "pas de rot" };
+  const LAITS = { maternel: "lait maternel", artificiel: "lait artificiel" };
+  const niveau = (n) => NIVEAUX[n - 1].toLowerCase();
+  function texteRepas(e) {
+    const d = e.details;
+    if (e.type === "biberon") return d.mlBus + " ml bus";
+    const cotes = [d.minGauche ? "G " + d.minGauche + " min" : "", d.minDroite ? "D " + d.minDroite + " min" : ""].filter(Boolean);
+    return "Tétée" + (cotes.length ? " (" + cotes.join(", ") + ")" : "");
+  }
+  function texte(e) {
+    const d = e.details;
+    if (R.estRepas(e)) {
+      const plus = [];
+      if (e.type === "biberon") {
+        if (d.mlBus !== d.mlProposes) plus.push("sur " + d.mlProposes + " préparés");
+        if (nomDe(LAITS, d.lait)) plus.push(LAITS[d.lait]);
+      } else if (d.quantiteTetee) plus.push(niveau(d.quantiteTetee));
+      if (d.rot) plus.push(ROTS[d.rot]);
+      if (d.regurgite) plus.push("a régurgité");
+      return [texteRepas(e), plus.join(", ")];
+    }
+    const selles = [d.quantiteSelles && niveau(d.quantiteSelles), ["liquide", "molle", "dure"].includes(d.aspect) && d.aspect].filter(Boolean);
+    if (e.type === "couche") return ["Couche : " + [d.urine && "urine", d.selles && "selles"].filter(Boolean).join(" et "), [d.urine && d.quantiteUrine && "urine : " + niveau(d.quantiteUrine), selles.length && "selles : " + selles.join(" et "),
+      Number.isInteger(d.posterieurRougeur) && "rougeur : " + ROUGEURS[d.posterieurRougeur].toLowerCase(),
+      Number.isInteger(d.posterieurBoutons) && "boutons : " + BOUTONS[d.posterieurBoutons].toLowerCase()].filter(Boolean).join(", ")];
+    if (e.type === "temperature") return [degres(d.valeur), nomDe(METHODES, d.methode) && "mesure : " + METHODES[d.methode].toLowerCase()];
+    if (e.type === "medicament") return [d.nom, texteDose(d)];
+    if (e.type === "soin") return [d.nom, "soin"];
+    if (e.type === "loisir") return [nomActivite(d), d.minutes ? R.duree(d.minutes * 60000) : "loisir"];
+    const nom = nomDe(PERIODES, d.periode) || "Sieste";
+    const plus = [e.fin ? "jusqu'à " + heure(e.fin) : "en cours", nomDe(LIEUX, d.lieu).toLowerCase(),
+      nomDe(HUMEURS, d.endormissement) && "endormissement : " + HUMEURS[d.endormissement].toLowerCase(),
+      nomDe(REVEILS, d.reveil) && "réveil : " + REVEILS[d.reveil].toLowerCase()].filter(Boolean).join(", ");
+    return [e.fin ? nom + " : " + R.duree(Date.parse(e.fin) - Date.parse(e.debut)) : nom, plus];
+  }
+  function texteTotal(t) {
+    const p = [];
+    if (t.biberons || !t.tetees) p.push(t.ml + " ml");
+    if (t.tetees) p.push(t.tetees + (t.tetees > 1 ? " tétées" : " tétée"));
+    return p.join(" + ");
+  }
+
+  /* ---------- Écrans ---------- */
+
+  function entete(titre, ...boutons) {
+    return el("header", { className: "entete" }, el("h1", {}, titre), el("div", {}, boutons));
+  }
+  const aller = (v) => () => { vue = v; ouvert = false; joursVisibles = 7; jourVu = R.decalerJour(new Date(), 0);
+    /* L'historique part de la sélection de l'accueil, puis garde la sienne : regarder un seul enfant ne change pas pour qui on note. */
+    if (v === "historique") horsVue = new Set(doc.enfants.filter((e) => e.statut !== "actif" || ecartes.has(e.id)).map((e) => e.id));
+    afficher(); scrollTo(0, 0); };
+
+  function mesure(libelle, valeur, detail) {
+    return el("div", { className: "mesure" }, el("span", { className: "doux" }, libelle), el("span", { className: "grand" }, valeur), detail && el("span", { className: "doux" }, detail));
+  }
+
+  function texteFiche(enfant, maintenant) {
+    const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
+    const notes = prevus.filter((x) => x.notes.length >= (x.prevu.fois || 1)).length;
+    return prevus.length ? "Fiche du jour (soins notés : " + notes + "/" + prevus.length + ")" : "Fiche du jour";
+  }
+
+  /* Fiche du jour d'un enfant : soins prévus en haut, puis le résumé et les saisies du jour. */
+  function ecranFiche() {
+    const enfant = enfantDe(fiche), maintenant = new Date();
+    const evts = siens(enfant);
+    const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
+    const debutJour = R.decalerJour(maintenant, 0);
+    const duJour = evts.filter((e) => Date.parse(e.fin || e.debut) >= +debutJour || e.type === "sommeil" && !e.fin).sort((a, b) => Date.parse(b.debut) - Date.parse(a.debut));
+    const b = R.bilanJour(evts, maintenant, maintenant);
+    return [entete("Fiche du jour", lien("Retour", aller("accueil"))),
+      el("div", { className: "pile" },
+        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, jourLong(maintenant)))),
+        el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Soins prévus chaque jour"),
+          !prevus.length && el("p", { className: "doux" }, "Rien de prévu." + (estAdmin() ? " Ajoute ici ce qui revient chaque jour, par exemple un bandage ou un médicament." : "")),
+          prevus.map((x) => {
+            const { soin, prevu, notes } = x;
+            const detail = [soin.genre === "medicament" && prevu.dose !== null && texteDose(prevu), prevu.fois && prevu.fois + " fois par jour"].filter(Boolean).join(", ");
+            const complet = notes.length >= (prevu.fois || 1);
+            const etat = !notes.length ? "Non noté aujourd'hui" : (prevu.fois > 1 ? (complet ? "✓ " : "") + "Noté " + notes.length + " fois sur " + prevu.fois + " : " : "✓ Noté à ") + notes.map((e) => heure(e.debut)).join(", ");
+            return el("div", { className: "prevu" }, logo(soin.genre, 24),
+              el("button", { type: "button", className: "prevu-nom", "aria-label": (estAdmin() ? "Modifier ce qui est prévu : " : "Soin prévu : ") + soin.nom, disabled: !estAdmin(), onclick: () => enAdmin(() => ouvrirPrevu(enfant, soin, prevu)) },
+                el("strong", {}, soin.nom), detail && el("span", { className: "doux" }, detail), el("span", { className: complet ? "etat-choix" : "doux" }, etat)),
+              el("button", { type: "button", className: "bouton" + (complet ? "" : " principal"), "aria-label": "Noter : " + soin.nom, onclick: () => noterPrevu(enfant, soin, prevu) }, "Noter"));
+          }),
+          estAdmin() && bouton("Ajouter un soin prévu", () => enAdmin(() => ouvrirPrevu(enfant))),
+          prevus.length > 0 && el("p", { className: "doux" }, "« Non noté » ne veut pas dire « non fait »." + (estAdmin() ? " Touche un nom pour modifier ce qui est prévu." : ""))),
+        el("section", { className: "bloc" }, el("h2", {}, "Depuis minuit"), ORDRE.some((c) => b[c]) ? remplir(ORDRE, b, 9999, 1, 20) : el("p", { className: "doux" }, "Rien de noté aujourd'hui.")),
+        duJour.length > 0 && el("section", { className: "jour" }, duJour.map(ligne)))];
+  }
+
+  /* Un soin se note en un geste. Un médicament passe par la feuille de saisie, qui montre l'enfant, le nom, la dose et la dernière prise. */
+  function noterPrevu(enfant, soin, prevu) {
+    if (soin.genre === "medicament") return ouvrirSaisie("soin", null, false, { enfant, genre: soin.genre, nom: soin.nom, dose: prevu.dose, unite: prevu.unite });
+    return essayer(async () => {
+      const maintenant = new Date();
+      const e = { id: R.nouvelId("evt"), enfantId: enfant.id, saisieGroupeeId: null, type: "soin", debut: R.versIso(maintenant), fin: null, details: { nom: soin.nom }, note: "", suivi: R.suiviNeuf(meta, maintenant) };
+      await changer([e]);
+      annoncer(soin.nom + " noté : " + enfant.prenom, () => essayer(() => changer([reviser(courant(e), { supprimeLe: R.versIso(new Date()) })])));
+    });
+  }
+
+  /* Prévoir un soin pour un enfant. Il vient de la même liste que les réglages, et s'y ajoute s'il est nouveau. */
+  function ouvrirPrevu(enfant, soin, prevu) {
+    const liste = R.soinsPour(doc.soins, enfant.id);
+    const genre = choix("Type", Object.entries(GENRES), soin ? soin.genre : "soin", () => suivre());
+    const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: soin ? soin.nom : "", oninput: () => suivre() });
+    const puces = soin ? [] : liste.map((m) => el("button", { type: "button", className: "bouton", onclick: () => { genre.ecrire(m.genre); nom.value = m.nom; suivre(); } }, logo(m.genre, 18), " " + m.nom));
+    const fois = nombre("Fois par jour (facultatif)", prevu ? prevu.fois : null, 1);
+    const dose = el("input", { type: "text", inputMode: "decimal", autocomplete: "off", value: prevu && prevu.dose ? virgule(prevu.dose) : "" });
+    const unites = prevu && prevu.unite && !UNITES.includes(prevu.unite) ? [...UNITES, prevu.unite] : UNITES;
+    const unite = el("select", {}, el("option", { value: "" }, "Unité"), unites.map((u) => el("option", { value: u, selected: !!prevu && u === prevu.unite }, u)));
+    const zoneDose = el("div", { className: "pile" }, el("div", { className: "deux-serre" }, champ("Dose prescrite (facultatif)", dose), champ("Unité", unite)),
+      el("p", { className: "doux" }, "Recopie la dose de l'ordonnance ou de la notice. L'app ne la vérifie pas."));
+    const suivre = () => {
+      zoneDose.hidden = genre.lire() !== "medicament";
+      puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.memeSoin(liste[i], { genre: genre.lire(), nom: nom.value }))));
+    };
+    suivre();
+    const identite = soin ? el("p", {}, logo(soin.genre, 20), " ", el("strong", {}, soin.nom)) : el("div", { className: "pile" },
+      puces.length > 0 && el("div", { className: "champ" }, el("span", {}, "Ta liste"), el("div", { className: "puces" }, puces)), genre.noeud, champ(puces.length ? "Nom (choisi dans ta liste ou tapé à la main)" : "Nom", nom));
+    const ranger = (objet) => appliquer([{ collection: "soins", objet }]);
+    const actuel = (id) => doc.soins.find((x) => x.id === id);
+    const sans = (s) => (s.prevus || []).filter((p) => p.enfantId !== enfant.id);
+    ouvrir((soin ? "Soin prévu pour " : "Prévoir un soin pour ") + enfant.prenom, el("div", { className: "pile" }, identite, fois.noeud, zoneDose), async () => {
+      const medicament = genre.lire() === "medicament";
+      const v = medicament ? lireDecimal(dose.value) : null;
+      const p = { enfantId: enfant.id, fois: fois.lire(), dose: v, unite: v === null ? null : unite.value || null };
+      const n = nom.value.trim();
+      if (!n) throw new Error("Indique un nom.");
+      const erreur = R.erreurPrevu(p);
+      if (erreur) throw new Error(erreur);
+      const cible = soin ? actuel(soin.id) : liste.find((m) => R.memeSoin(m, { genre: genre.lire(), nom: n }));
+      if (!soin && cible && sans(cible).length < (cible.prevus || []).length) throw new Error("Ce soin est déjà prévu pour " + enfant.prenom + ".");
+      await ranger(cible ? reviser(cible, { prevus: [...sans(cible), p] })
+        : { id: R.nouvelId("soi"), genre: genre.lire(), nom: n, enfantId: enfant.id, prevus: [p], suivi: R.suiviNeuf(meta, new Date()) });
+    }, { texteSupprimer: "Ne plus prévoir", supprimer: soin && (async () => {
+      const avant = actuel(soin.id).prevus;
+      await ranger(reviser(actuel(soin.id), { prevus: sans(actuel(soin.id)) }));
+      annoncer(soin.nom + " n'est plus prévu. Il reste dans ta liste.", () => essayer(() => ranger(reviser(actuel(soin.id), { prevus: avant }))));
+    }) });
+  }
+
+  function carteEnfant(enfant, maintenant) {
+    const r = R.resumeEnfant(doc.evenements, enfant.id, maintenant);
+    const ilYA = (iso) => R.duree(+maintenant - Date.parse(iso));
+    const corrige = enfant.datePrevue && enfant.dateNaissance && enfant.datePrevue > enfant.dateNaissance ? R.age(enfant.datePrevue, maintenant) : "";
+    const plusieurs = actifs().length > 1;
+    const choisi = !ecartes.has(enfant.id);
+    const basculer = () => {
+      if (choisi) ecartes.add(enfant.id); else ecartes.delete(enfant.id);
+      afficher();
+      const b = document.getElementById("choix-" + enfant.id);
+      if (b) b.focus({ preventScroll: true });
+    };
+    const identite = [badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom),
+      enfant.dateNaissance && el("span", { className: "doux" }, R.age(enfant.dateNaissance, maintenant) + (corrige ? " (corrigé : " + corrige + ")" : "")),
+      plusieurs && el("span", { className: "etat-choix" }, choisi ? "✓ Sélectionné" : "○ Non sélectionné"))];
+    /* Toute la carte réagit au doigt ; le bouton sert aussi au clavier et aux lecteurs d'écran. */
+    return el("article", { className: "enfant c-" + enfant.couleur + (plusieurs ? choisi ? " choisi" : " ecarte" : ""),
+      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes")) basculer(); } },
+      plusieurs ? el("button", { type: "button", className: "qui", id: "choix-" + enfant.id, "aria-pressed": String(choisi) }, identite) : el("div", { className: "qui" }, identite),
+      el("div", { className: "pile" },
+        r.repas ? mesure("Dernier repas il y a", ilYA(r.repas.debut), texteRepas(r.repas) + (r.repas.details.quantiteTetee ? ", " + niveau(r.repas.details.quantiteTetee) : "") + (r.repas.details.rot ? ", " + ROTS[r.repas.details.rot] : "") + (r.repas.details.regurgite ? ", a régurgité" : "")) : mesure("Dernier repas", "–"),
+        mesure("Consommé sur 24 h", texteTotal(r.total24h)),
+        r.couche ? mesure("Dernière couche il y a", ilYA(r.couche.debut)) : mesure("Dernière couche", "–"),
+        r.sommeilEnCours ? mesure("Dort depuis", ilYA(r.sommeilEnCours.debut))
+          : r.sommeil ? mesure("Réveillé depuis", ilYA(r.sommeil.fin)) : mesure("Sommeil", "–")),
+      el("div", { className: "pile sante" }, [r.temperature, r.medicament, r.soin].filter((e) => e && +maintenant - Date.parse(e.debut) < R.JOUR)
+        .map((e) => e.type === "temperature" ? mesure("Température il y a " + ilYA(e.debut), degres(e.details.valeur)) : mesure(GENRES[e.type] + " il y a", ilYA(e.debut), e.details.nom + (e.type === "medicament" ? ", " + texteDose(e.details) : "")))),
+      el("div", { className: "gestes" },
+        bouton(texteFiche(enfant, maintenant), () => { fiche = enfant.id; aller("fiche")(); }),
+        r.repas && R.peutNoterRot(r.repas, maintenant) && bouton("Noter le rot", () => noterRot(r.repas)),
+        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours))));
+  }
+
+  function rappelSauvegarde(maintenant) {
+    if (!doc.evenements.length || !estAdmin()) return null;
+    const depuis = Date.parse(meta.derniereSauvegarde || doc.espace.creeLe);
+    if (+maintenant - depuis < 7 * R.JOUR) return null;
+    return el("section", { className: "bloc" }, el("p", {}, "Les données n'existent que sur cet appareil. Pense à en garder une copie."),
+      codeAdmin() ? bouton("Ouvrir les réglages", aller("reglages")) : bouton("Faire une sauvegarde", exporter));
+  }
+
+  /* Une demande de retrait du code se voit par tous, pour qu'elle ne passe pas inaperçue. */
+  function rappelRetrait() {
+    const le = V.retraitLe(codeAdmin());
+    return le && el("section", { className: "bloc" }, el("p", {}, "Retrait du code admin demandé. Le code disparaîtra le " + new Date(le).toLocaleString("fr-BE", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) + ". Pour l'éviter, entre le code dans les réglages."),
+      bouton("Ouvrir les réglages", aller("reglages")));
+  }
+
+  function ecranAccueil() {
+    const maintenant = new Date();
+    return [entete("Aujourd'hui", lien("Historique", aller("historique")), lien("Réglages", aller("reglages"))),
+      el("div", { className: "pile" }, rappelRetrait(), rappelSauvegarde(maintenant),
+        actifs().length > 1 && el("p", { className: "doux" }, "Touche une carte pour choisir pour qui tu notes."),
+        el("div", { className: "enfants" }, actifs().map((e) => carteEnfant(e, maintenant))))];
+  }
+
+  const corriger = (e) => ouvrirSaisie(R.estRepas(e) ? "repas" : e.type === "medicament" ? "soin" : e.type, e);
+
+  /* Les logos remplacent le texte ; leur nom reste écrit dans la légende et lu par les lecteurs d'écran. */
+  const dessin24 = (t, ...formes) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, ...formes.map(([nom, a]) => svg(nom, a)));
+  const LOGOS = {
+    biberon: ["Biberon", (t) => svg("svg", { viewBox: "0 0 24 30", width: t * 0.8, height: t }, svg("path", { d: "M9 7q0-5 3-6 3 1 3 6Z", class: "clair" }),
+      svg("rect", { x: 6, y: 7, width: 12, height: 4, rx: 1 }), svg("path", { d: "M5 12h14v13q0 4-4 4H9q-4 0-4-4Z", class: "trace" }), svg("path", { d: "M7 18h10v7q0 2-2 2H9q-2 0-2-2Z" }))],
+    tetee: ["Tétée", (t) => { const n = bebe(true); n.setAttribute("width", t); n.setAttribute("height", t); return n; }],
+    lange: ["Lange", (t) => svg("svg", { viewBox: "0 0 32 26", width: t * 1.15, height: t * 0.95 }, svg("path", { d: "M2 3h28v8q-8 1-9 12h-10Q10 12 2 11Z", class: "trace" }),
+      svg("path", { d: "M2 7h6M24 7h6" , class: "trace" }))],
+    pipi: ["Pipi", (t) => goutte(t)],
+    caca: ["Caca", (t) => caca(t * 0.95)],
+    peau: ["Rougeur, boutons", (t) => { const n = vignette(4, 1); n.setAttribute("width", t * 1.2); n.setAttribute("height", t * 0.86); return n; }],
+    sommeil: ["Sommeil", (t) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, svg("path", { d: "M20 15A9 9 0 1 1 10 3a7 7 0 0 0 10 12Z" }))],
+    rot: ["Rot", (t) => svg("svg", { viewBox: "0 0 26 24", width: t, height: t }, svg("circle", { cx: 9, cy: 15, r: 7, class: "trace" }), svg("circle", { cx: 19, cy: 8, r: 4.5, class: "trace" }), svg("circle", { cx: 21, cy: 19, r: 2.5, class: "trace" }))],
+    temperature: ["Température", (t) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, svg("path", { d: "M9 4a3 3 0 0 1 6 0v10a5 5 0 1 1-6 0Z", class: "trace" }), svg("circle", { cx: 12, cy: 18, r: 2.6 }), svg("path", { d: "M12 17V8", class: "trace" }))],
+    soin: ["Soin", (t) => svg("svg", { viewBox: "0 0 28 24", width: t * 1.15, height: t }, svg("g", { transform: "rotate(-35 14 12)" },
+      svg("rect", { x: 1, y: 7, width: 26, height: 10, rx: 5 }), svg("rect", { x: 9.5, y: 7, width: 9, height: 10, class: "centre" })))],
+    medicament: ["Médicament", (t) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, svg("path", { d: "M5 12l7-7a5 5 0 0 1 7 7l-7 7a5 5 0 0 1-7-7Z", class: "trace" }), svg("path", { d: "M8.500 8.500l7 7-3.500 3.500a5 5 0 0 1-7-7Z" }))],
+    jeu: ["Jeu", (t) => dessin24(t, ["rect", { x: 2.5, y: 12.5, width: 9, height: 9, rx: 1.5, class: "trace" }], ["rect", { x: 12.5, y: 12.5, width: 9, height: 9, rx: 1.5 }], ["path", { d: "M12 2l5.5 9h-11Z", class: "trace" }])],
+    decouverte: ["Découverte", (t) => dessin24(t, ["circle", { cx: 10, cy: 10, r: 7, class: "trace" }], ["path", { d: "M15.5 15.5L21.5 21.5", class: "trace" }], ["path", { d: "M10 6l1.2 2.8L14 10l-2.8 1.2L10 14l-1.2-2.8L6 10l2.8-1.2Z" }])],
+    promenade: ["Promenade", (t) => dessin24(t, ["path", { d: "M4 11h15a8 8 0 0 1-15 0Z" }], ["path", { d: "M4 11a7.5 7.5 0 0 1 7.5-8v8M19 11l1.5-4H23", class: "trace" }], ["circle", { cx: 7.5, cy: 20.5, r: 2 }], ["circle", { cx: 15.5, cy: 20.5, r: 2 }])],
+    histoire: ["Histoire", (t) => dessin24(t, ["path", { d: "M3 4h18v12h-9l-5 5v-5H3Z", class: "trace" }], ["path", { d: "M7 8.5h10M7 12h6", class: "trace" }])],
+    livre: ["Livre", (t) => dessin24(t, ["path", { d: "M12 6Q7 3 2 5v14q5-2 10 1Z" }], ["path", { d: "M12 6q5-3 10-1v14q-5-2-10 1Z", class: "trace" }])],
+    ecran: ["Écran", (t) => dessin24(t, ["rect", { x: 2, y: 4, width: 20, height: 13, rx: 2, class: "trace" }], ["path", { d: "M10 7.5l5 3-5 3ZM8 20h8v1.5H8Z" }])],
+    autre: ["Autre", (t) => dessin24(t, ["path", { d: "M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.7L12 17.5l-5.9 3.3 1.3-6.7L2.5 9.5l6.6-.8Z", class: "trace" }])]
+  };
+  function logo(cle, taille) {
+    const n = LOGOS[cle][1](taille);
+    n.setAttribute("class", (n.getAttribute("class") || "") + " logo l-" + cle);
+    n.setAttribute("aria-hidden", "true");
+    return n;
+  }
+  const heures = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + String(m % 60).padStart(2, "0") : ""); };
+
+  const enfantsVus = () => doc.enfants.filter((e) => !horsVue.has(e.id));
+  const siens = (enfant) => R.vivants(doc.evenements).filter((e) => e.enfantId === enfant.id);
+  const jourLong = (j) => j.toLocaleDateString("fr-BE", { weekday: "long", day: "numeric", month: "long" });
+  const phrase = (cle, b) => LOGOS[cle][0] + " : " + (cle === "sommeil" ? heures(b.sommeil) : cle === "temperature" ? b[cle] + " mesure(s), la plus haute " + degres(b.tempMax) : b[cle] + (cle === "biberon" ? ", " + b.ml + " ml" : ""));
+  const bilanLu = (enfant, b, cles) => enfant.prenom + " : " + (cles.filter((c) => b[c]).map((c) => phrase(c, b)).join(", ") || "rien de noté");
+  const estAujourdhui = (j) => +j === +R.decalerJour(new Date(), 0);
+  /* Une feuille de détail, sans rien à enregistrer. */
+  function ouvrirDetail(titre, contenu) {
+    feuille.replaceChildren(el("form", { onsubmit: (ev) => ev.preventDefault() }, el("h1", { id: "feuille-titre", tabIndex: -1, autofocus: true }, titre), contenu,
+      el("div", { className: "pied" }, bouton("Fermer", () => feuille.close()))));
+    if (!feuille.open) feuille.showModal();
+    feuille.scrollTop = 0;
+  }
+
+  /* Le filtre s'ouvre à part, pour laisser la place à la vue. Il sert aussi de légende. */
+  const logoActif = () => mode === "mois" ? logoVu || "biberon" : logoVu;
+  function ouvrirLegende() {
+    const un = (cle, nom, dessin) => el("button", { type: "button", className: "puce-logo", "aria-pressed": String(logoActif() === cle),
+      onclick: () => { logoVu = cle; feuille.close(); afficher(); } }, dessin, el("span", {}, nom));
+    ouvrirDetail("Que montrer ?", el("div", { className: "pile" }, el("div", { className: "legende" }, mode !== "mois" && un(null, "Tout", el("strong", { "aria-hidden": "true" }, "✱")),
+      Object.keys(LOGOS).map((c) => un(c, LOGOS[c][0], logo(c, 26)))),
+    mode === "mois" && el("p", { className: "doux" }, "Le mois montre un type à la fois, pour rester lisible.")));
+  }
+
+  /* Un logo suivi de sa valeur. « largeur » est une estimation, pour savoir ce qui tient dans la case. */
+  const ORDRE = ["biberon", "tetee", "temperature", "medicament", "soin", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES];
+  function valeur(cle, b, court) {
+    if (cle === "sommeil") return b.sommeil < 3600000 ? "<1h" : Math.round(b.sommeil / 3600000) + "h";
+    if (cle === "temperature") return b.tempMax.toFixed(1).replace(".", ",") + (court ? "" : "°");
+    if (cle === "biberon" && !court) return b.ml + " ml";
+    return String(b[cle]);
+  }
+  function remplir(cles, b, largeur, lignes, taille) {
+    const items = cles.filter((c) => b[c]).map((c) => { const v = c === "biberon" && largeur < 70 ? String(b.ml) : valeur(c, b); return { c, v, l: taille + 8 + v.length * 7 }; });
+    const tient = (n) => {
+      let ligne = 1, x = 0;
+      const ls = items.slice(0, n).map((i) => i.l).concat(n < items.length ? [22] : []);
+      for (const l of ls) { if (x && x + l > largeur) { ligne++; x = 0; } x += l; }
+      return ligne <= lignes;
+    };
+    let n = items.length;
+    while (n > 0 && !tient(n)) n--;
+    return el("span", { className: "items", "aria-hidden": "true" }, items.slice(0, n).map((i) => el("span", { className: "item" }, logo(i.c, taille), i.v)),
+      n < items.length && el("span", { className: "item plus" }, "+" + (items.length - n)));
+  }
+  const enTeteEnfant = (enfant) => el("div", { className: "nom-colonne c-" + enfant.couleur }, badge(enfant), el("strong", {}, enfant.prenom));
+
+  /* Journée : les 24 heures occupent la hauteur disponible, une colonne par enfant.
+     Les événements trop proches pour être séparés forment un groupe, que l'on touche pour le détail. */
+  function vueJour(largeur, hauteur) {
+    const maintenant = new Date();
+    const fin = R.decalerJour(jourVu, 1);
+    const enfants = enfantsVus();
+    const lCol = (largeur - 30) / enfants.length - 4;
+    const taille = hauteur < 520 || lCol < 80 ? 17 : 21, pas = taille + 2;
+    const HAUT = 50, h24 = hauteur - HAUT - 8;
+    const px = h24 / 24;
+    const y = (t) => { const d = new Date(t); return t <= +jourVu ? 0 : t >= +fin ? h24 : (d.getHours() + d.getMinutes() / 60) * px; };
+    const placer = (n, haut, h) => { n.style.top = haut + "px"; if (h) n.style.height = h + "px"; return n; };
+
+    const colonnes = enfants.map((enfant) => {
+      const evts = siens(enfant).sort((a, b) => Date.parse(a.debut) - Date.parse(b.debut));
+      const b = R.bilanJour(evts, jourVu, maintenant);
+      const piste = placer(el("div", { className: "piste" }), 0, h24);
+      piste.style.backgroundSize = "100% " + px * 3 + "px";
+      const groupes = [];
+      for (const e of evts) {
+        const t = Date.parse(e.debut);
+        const nom = enfant.prenom + ", " + heure(e.debut) + ", " + texte(e).filter(Boolean).join(", ");
+        if (e.type === "sommeil") {
+          const f = e.fin ? Date.parse(e.fin) : +maintenant;
+          if (f <= +jourVu || t >= +fin || (logoVu && logoVu !== "sommeil")) continue;
+          const haut = Math.min(y(t), h24 - 8), h = Math.max(8, y(f) - haut);
+          piste.append(placer(el("button", { type: "button", className: "dodo", "aria-label": nom, title: nom, onclick: () => corriger(e) }, h >= 15 && logo("sommeil", 11)), haut, h));
+          continue;
+        }
+        if (t < +jourVu || t >= +fin) continue;
+        const cles = R.logosDe(e).concat(logoVu === "lange" && e.type === "couche" ? ["lange"] : []).filter((c) => !logoVu || c === logoVu);
+        if (!cles.length) continue;
+        const haut = Math.min(y(t), h24 - pas), g = groupes[groupes.length - 1];
+        if (g && haut < g.haut + pas) { g.evts.push(e); g.noms.push(nom); g.cles.push(...cles); } else groupes.push({ haut, evts: [e], noms: [nom], cles });
+      }
+      const places = Math.max(1, Math.floor((lCol - 16) / pas));
+      for (const g of groupes) {
+        const nombre = new Map();
+        for (const c of g.cles) nombre.set(c, (nombre.get(c) || 0) + 1);
+        const tri = ORDRE.filter((c) => nombre.has(c));
+        const montres = tri.length > places ? tri.slice(0, places - 1) : tri;
+        const nom = g.noms.join(" ; ");
+        piste.append(placer(el("button", { type: "button", className: "evt", "aria-label": nom, title: nom,
+          onclick: () => g.evts.length === 1 ? corriger(g.evts[0]) : ouvrirDetail(enfant.prenom + ", " + heure(g.evts[0].debut) + " à " + heure(g.evts[g.evts.length - 1].debut), el("div", { className: "jour" }, g.evts.map(ligne))) },
+        montres.map((c) => el("span", { className: "marque" }, logo(c, taille), nombre.get(c) > 1 && el("sup", {}, String(nombre.get(c))))),
+        montres.length < tri.length && el("strong", { className: "plus" }, "+" + (tri.length - montres.length))), g.haut, pas));
+      }
+      if (+maintenant >= +jourVu && +maintenant < +fin) piste.append(placer(el("div", { className: "maintenant" }), y(+maintenant)));
+      return el("section", { className: "colonne c-" + enfant.couleur, "aria-label": bilanLu(enfant, b, ORDRE) }, enTeteEnfant(enfant), remplir(["biberon", "tetee", "sommeil"], b, lCol, 1, 13), piste);
+    });
+    const tous = px * 3 >= 14 ? 3 : 6;
+    const regle = el("div", { className: "regle", "aria-hidden": "true" }, Array.from({ length: 24 / tous + 1 }, (_, i) => placer(el("span", {}, i * tous + "h"), HAUT + i * tous * px)));
+    return el("div", { className: "journee" }, regle, colonnes);
+  }
+
+  const allerAuJour = (jour) => () => { mode = "jour"; jourVu = jour; afficher(); };
+  const lundiDe = (j) => R.decalerJour(j, -((j.getDay() + 6) % 7));
+
+  /* Semaine : une ligne par jour, une colonne par enfant. */
+  function vueSemaine(largeur, hauteur) {
+    const maintenant = new Date(), enfants = enfantsVus(), lundi = lundiDe(jourVu);
+    const lCol = (largeur - 34) / enfants.length - 6, hLigne = (hauteur - 32) / 7 - 4;
+    const taille = hLigne >= 74 && lCol >= 120 ? 18 : 14;
+    const cles = logoVu ? [logoVu] : ORDRE;
+    const parEnfant = enfants.map((e) => siens(e));
+    const grille = el("div", { className: "semaine" }, el("span", {}), enfants.map(enTeteEnfant), Array.from({ length: 7 }, (_, i) => {
+      const j = R.decalerJour(lundi, i);
+      const bilans = parEnfant.map((evts) => R.bilanJour(evts, j, maintenant));
+      return el("button", { type: "button", className: "ligne-jour" + (estAujourdhui(j) ? " ici" : ""), disabled: j > maintenant, onclick: allerAuJour(j),
+        "aria-label": jourLong(j) + ". " + enfants.map((e, k) => bilanLu(e, bilans[k], cles)).join(". ") },
+      el("span", { className: "date" }, j.toLocaleDateString("fr-BE", { weekday: "narrow" }), el("strong", {}, String(j.getDate()))),
+      bilans.map((b, k) => el("span", { className: "case-enfant c-" + enfants[k].couleur }, remplir(cles, b, lCol, Math.max(1, Math.floor(hLigne / (taille + 4))), taille))));
+    }));
+    grille.style.gridTemplateColumns = "30px repeat(" + enfants.length + ", minmax(0, 1fr))";
+    return grille;
+  }
+
+  /* Mois : un seul calendrier, une ligne par enfant dans chaque case. */
+  function vueMois(largeur, hauteur) {
+    const maintenant = new Date(), enfants = enfantsVus(), cle = logoActif();
+    const premier = new Date(jourVu.getFullYear(), jourVu.getMonth(), 1);
+    const nombre = new Date(jourVu.getFullYear(), jourVu.getMonth() + 1, 0).getDate();
+    const vides = (premier.getDay() + 6) % 7, semaines = Math.ceil((vides + nombre) / 7);
+    const lCase = largeur / 7 - 9, hCase = (hauteur - 20) / semaines - 3;
+    const hLigne = Math.max(12, Math.min(22, (hCase - 15) / enfants.length)), rond = Math.min(16, hLigne - 1);
+    const lignes = Math.max(1, Math.floor((hCase - 15) / hLigne));
+    const montres = enfants.length > lignes ? enfants.slice(0, Math.max(1, lignes - 1)) : enfants;
+    const parEnfant = enfants.map((e) => siens(e));
+    const grille = el("div", { className: "mois" },
+      ["L", "M", "M", "J", "V", "S", "D"].map((j) => el("span", { className: "doux", "aria-hidden": "true" }, j)),
+      Array.from({ length: vides }, () => el("span", {})),
+      Array.from({ length: nombre }, (_, i) => {
+        const j = R.decalerJour(premier, i);
+        const bilans = parEnfant.map((evts) => R.bilanJour(evts, j, maintenant));
+        return el("button", { type: "button", className: "case" + (estAujourdhui(j) ? " ici" : ""), disabled: j > maintenant, onclick: allerAuJour(j),
+          "aria-label": jourLong(j) + ". " + enfants.map((e, k) => bilanLu(e, bilans[k], [cle])).join(". ") },
+        el("span", { className: "date" }, String(i + 1)),
+        montres.map((e, k) => {
+          if (!bilans[k][cle]) return el("span", { className: "part" });
+          const v = valeur(cle, bilans[k], true);
+          /* Le logo rétrécit pour tenir ; sur une case trop étroite, il laisse sa place à la valeur. */
+          const taille = Math.floor(Math.min(18, hLigne - 1, lCase - rond - 4 - v.length * 7.5));
+          return el("span", { className: "part c-" + e.couleur + (lCase < rond + 2 + v.length * 7.5 ? " serre" : ""), "aria-hidden": "true" }, el("span", { className: "initiale" }, Array.from(e.prenom.trim())[0].toUpperCase()), taille >= 10 && logo(cle, taille), v);
+        }),
+        j <= maintenant && enfants.length > montres.length && el("span", { className: "part", "aria-hidden": "true" }, "+" + (enfants.length - montres.length)));
+      }));
+    grille.style.setProperty("--ligne", hLigne + "px");
+    grille.style.gridTemplateRows = "16px repeat(" + semaines + ", minmax(0, 1fr))";
+    return grille;
+  }
+
+  function navigation() {
+    const aujourdhui = R.decalerJour(new Date(), 0);
+    const an = jourVu.getFullYear(), mo = jourVu.getMonth(), lundi = lundiDe(jourVu);
+    const court = (d) => d.toLocaleDateString("fr-BE", { day: "numeric", month: "short" });
+    const p = {
+      jour: { titre: jourVu.toLocaleDateString("fr-BE", { weekday: "short", day: "numeric", month: "short" }), avant: R.decalerJour(jourVu, -1), apres: R.decalerJour(jourVu, 1) },
+      semaine: { titre: court(lundi) + " – " + court(R.decalerJour(lundi, 6)), avant: R.decalerJour(lundi, -7), apres: R.decalerJour(lundi, 7) },
+      mois: { titre: jourVu.toLocaleDateString("fr-BE", { month: "long", year: "numeric" }), avant: new Date(an, mo - 1, 1), apres: new Date(an, mo + 1, 1) }
+    }[mode];
+    const vers = (d) => () => { jourVu = d; afficher(); };
+    const cle = logoActif();
+    return el("div", { className: "navigation" },
+      el("button", { type: "button", className: "bouton", "aria-label": "Précédent", onclick: vers(p.avant) }, "‹"),
+      p.apres <= aujourdhui ? el("button", { type: "button", className: "periode", onclick: vers(aujourdhui) }, el("strong", {}, p.titre), el("span", {}, "Revenir à aujourd'hui"))
+        : el("div", { className: "periode" }, el("strong", {}, p.titre)),
+      el("button", { type: "button", className: "bouton", "aria-label": "Suivant", disabled: p.apres > aujourdhui, onclick: vers(p.apres) }, "›"),
+      el("button", { type: "button", className: "bouton filtre", "aria-label": "Que montrer ? Actuellement : " + (cle ? LOGOS[cle][0] : "tout"), onclick: ouvrirLegende }, cle ? logo(cle, 22) : "Tout", " ▾"));
+  }
+
+  const zoneVue = el("div", { className: "zone-vue" });
+  /* La vue se dessine selon la place réellement libre, donc après l'affichage du reste. */
+  function dessinerVue() {
+    if (vue !== "historique" || mode === "liste" || !zoneVue.isConnected) return;
+    zoneVue.replaceChildren();
+    if (!enfantsVus().length) { zoneVue.append(el("p", {}, "Choisis au moins un enfant.")); return; }
+    zoneVue.append({ jour: vueJour, semaine: vueSemaine, mois: vueMois }[mode](zoneVue.clientWidth, zoneVue.clientHeight));
+  }
+
+  function ecranHistorique() {
+    const parVue = choix("Vue", [["jour", "Jour"], ["semaine", "Semaine"], ["mois", "Mois"], ["liste", "Liste"]], mode, () => { mode = parVue.lire(); afficher(); });
+    const enfants = doc.enfants.length > 1 && el("div", { className: "puces vus", role: "group", "aria-label": "Enfants affichés" }, doc.enfants.map((e) =>
+      el("label", { className: "puce c-" + e.couleur }, el("input", { type: "checkbox", checked: !horsVue.has(e.id), onchange: (ev) => { if (ev.target.checked) horsVue.delete(e.id); else horsVue.add(e.id); afficher(); } }),
+        badge(e), el("span", {}, e.prenom + (e.statut === "archive" ? " (archivé)" : "")))));
+    return [el("header", { className: "tete" }, el("h1", { className: "cache" }, "Historique"),
+      el("div", { className: "onglets" }, el("button", { type: "button", className: "bouton", "aria-label": "Retour", onclick: aller("accueil") }, "←"), parVue.noeud),
+      enfants, mode !== "liste" && navigation()), mode === "liste" ? vueListe() : zoneVue];
+  }
+
+  function ligne(e) {
+    const enfant = enfantDe(e.enfantId);
+    const [principal, second] = texte(e);
+    return el("button", { type: "button", className: "ligne", onclick: () => corriger(e) },
+      el("time", {}, heure(e.debut)), badge(enfant),
+      el("div", {}, el("strong", {}, principal), el("div", { className: "doux" }, [enfant.prenom, second, e.note].filter(Boolean).join(" · "))));
+  }
+
+  function vueListe() {
+    const parJour = new Map();
+    const liste = R.vivants(doc.evenements).filter((e) => !horsVue.has(e.enfantId))
+      .sort((a, b) => Date.parse(b.debut) - Date.parse(a.debut));
+    for (const e of liste) {
+      const j = pourChamp(e.debut).slice(0, 10);
+      if (!parJour.has(j)) parJour.set(j, []);
+      parJour.get(j).push(e);
+    }
+    const jours = Array.from(parJour);
+    return el("div", { className: "pile" },
+        !liste.length && el("p", { className: "doux" }, "Aucune saisie pour l'instant."),
+        jours.slice(0, joursVisibles).map(([j, evts]) => el("section", { className: "jour" },
+          el("h2", {}, new Date(j + "T12:00").toLocaleDateString("fr-BE", { weekday: "long", day: "numeric", month: "long" })),
+          el("p", { className: "doux" }, doc.enfants.filter((e) => evts.some((x) => x.enfantId === e.id && R.estRepas(x)))
+            .map((e) => e.prenom + " : " + texteTotal(R.consommation(evts.filter((x) => x.enfantId === e.id)))).join(" · ")),
+          evts.map(ligne))),
+        jours.length > joursVisibles && bouton("Voir les jours précédents", () => { joursVisibles += 7; afficher(); }));
+  }
+
+  function ouvrirEnfant(enfant) {
+    const pris = doc.enfants.map((e) => e.couleur);
+    const prenom = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: enfant ? enfant.prenom : "" });
+    const naissance = el("input", { type: "date", value: (enfant && enfant.dateNaissance) || "" });
+    const prevue = el("input", { type: "date", value: (enfant && enfant.datePrevue) || "" });
+    const couleur = choix("Couleur", R.COULEURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)]), enfant ? enfant.couleur : R.COULEURS.find((c) => !pris.includes(c)) || R.COULEURS[0]);
+    const allaite = choix("Allaité ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], !enfant || typeof enfant.allaite !== "boolean" ? "" : enfant.allaite ? "oui" : "non");
+    ouvrir(enfant ? "Modifier " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
+      champ("Prénom", prenom), couleur.noeud, allaite.noeud,
+      el("p", { className: "doux" }, "« Non » propose le biberon et le lait artificiel, et masque la tétée. Tu peux changer ce réglage à tout moment."),
+      champ("Date de naissance (facultatif)", naissance),
+      champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
+      enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
+        await appliquer([{ collection: "enfants", objet: reviser(doc.enfants.find((e) => e.id === enfant.id), { statut: enfant.statut === "actif" ? "archive" : "actif" }) }]);
+        feuille.close();
+      }))),
+    async () => {
+      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
+      if (!champs.prenom) throw new Error("Indique un prénom.");
+      const objet = enfant ? reviser(doc.enfants.find((e) => e.id === enfant.id), champs)
+        : Object.assign({ id: R.nouvelId("enf"), fratrieId: doc.fratries[0] ? doc.fratries[0].id : null, statut: "actif", ordre: Math.max(0, ...doc.enfants.map((e) => e.ordre || 0)) + 1 }, champs, { suivi: R.suiviNeuf(meta, new Date()) });
+      await appliquer([{ collection: "enfants", objet }]);
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    });
+  }
+
+  function ouvrirSoin(m) {
+    const genre = choix("Type", Object.entries(GENRES), m ? m.genre : "medicament");
+    const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: m ? m.nom : "" });
+    const qui = choix("Pour qui ?", [["", "Tous"], ...doc.enfants.filter((e) => e.statut === "actif" || m && m.enfantId === e.id).map((e) => [e.id, e.prenom])], (m && m.enfantId) || "");
+    const actuel = () => doc.soins.find((x) => x.id === m.id);
+    const ranger = (objet) => appliquer([{ collection: "soins", objet }]);
+    ouvrir(m ? "Modifier : " + m.nom : "Ajouter un soin ou un médicament", el("div", { className: "pile" }, genre.noeud, champ("Nom", nom), qui.noeud), async () => {
+      const champs = { genre: genre.lire(), nom: nom.value.trim(), enfantId: qui.lire() || null };
+      if (!champs.nom) throw new Error("Indique un nom.");
+      if (doc.soins.some((x) => !x.suivi.supprimeLe && (!m || x.id !== m.id) && x.enfantId === champs.enfantId && R.memeSoin(x, champs))) throw new Error("Ce nom est déjà dans ta liste.");
+      await ranger(m ? reviser(actuel(), champs) : Object.assign({ id: R.nouvelId("soi") }, champs, { suivi: R.suiviNeuf(meta, new Date()) }));
+    }, { supprimer: m && (async () => {
+      await ranger(reviser(actuel(), { supprimeLe: R.versIso(new Date()) }));
+      annoncer("Retiré de la liste. Ce qui est déjà noté reste.", () => essayer(() => ranger(reviser(actuel(), { supprimeLe: null }))));
+    }) });
+  }
+
+  const QUALITES = ["Parent", "Mère", "Père", "Mamy", "Papy", "Tante", "Oncle", "Marraine", "Parrain", "Amie", "Ami", "Babysitter", "Garde d'enfants", "Puéricultrice", "Puériculteur"];
+  const nomComplet = (p, ...details) => {
+    const suite = [p.qualite, ...details].filter(Boolean).join(", ");
+    return p.nom + (suite ? " (" + suite + ")" : "");
+  };
+
+  function ouvrirResponsable(p) {
+    const qualite = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: p.qualite || "", oninput: () => suivre() });
+    const puces = QUALITES.map((q) => el("button", { type: "button", className: "bouton", onclick: () => { qualite.value = choisie(q) ? "" : q; suivre(); } }, q));
+    const choisie = (q) => R.cleNom(qualite.value) === R.cleNom(q);
+    const suivre = () => puces.forEach((b, i) => b.setAttribute("aria-pressed", String(choisie(QUALITES[i]))));
+    suivre();
+    const nom = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: p.nom });
+    const allaite = choix("Allaite ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], p.allaite === true ? "oui" : p.allaite === false ? "non" : "");
+    const actuel = () => doc.personnes.find((x) => x.id === p.id);
+    const ranger = (objet) => appliquer([{ collection: "personnes", objet }]);
+    const admin = choix("Accès à la partie admin ?", [["oui", "Oui"], ["non", "Non"]], estAdmin(p) ? "oui" : "non");
+    /* Le rôle est dans « acces ». Une fiche d'avant 0.11.0 n'y a pas de suivi. */
+    const changerRole = (role) => {
+      const siens = doc.acces.filter((a) => a.personneId === p.id);
+      if (!siens.length) return [{ collection: "acces", objet: { id: R.nouvelId("acc"), personneId: p.id, role, portee: "tout", fratrieIds: [], suivi: R.suiviNeuf(meta, new Date()) } }];
+      return siens.filter((a) => a.role !== role).map((a) => ({ collection: "acces", objet: a.suivi ? reviser(a, { role }) : Object.assign({}, a, { role, suivi: R.suiviNeuf(meta, new Date()) }) }));
+    };
+    ouvrir("Modifier " + p.nom, el("div", { className: "pile" }, champ("Nom", nom),
+      el("div", { className: "champ" }, el("span", {}, "Qui est cette personne pour les enfants ? (facultatif)"), el("div", { className: "puces" }, puces)),
+      champ("Ou avec tes mots", qualite), admin.noeud,
+      el("p", { className: "doux" }, "Sans cet accès, la personne note et corrige les saisies, et consulte l'historique. Elle ne change ni les enfants, ni les responsables, ni les soins prévus, ni les sauvegardes."), allaite.noeud,
+      el("p", { className: "doux" }, "Sur l'appareil de cette personne, « Oui » propose la tétée d'abord et « Non » le biberon d'abord. L'autre choix reste possible.")), async () => {
+      if (!nom.value.trim()) throw new Error("Indique un nom.");
+      const role = admin.lire() === "oui" ? "admin" : "edition";
+      if (role !== "admin" && !R.admins(doc).some((x) => x.id !== p.id)) throw new Error("Il faut au moins un responsable avec l'accès admin.");
+      const objet = reviser(actuel(), { nom: nom.value.trim(), qualite: qualite.value.trim() || null, allaite: { oui: true, non: false }[allaite.lire()] ?? null });
+      await appliquer([{ collection: "personnes", objet }, ...changerRole(role)]);
+    }, { supprimer: p.id !== responsable().id && (async () => {
+      await ranger(reviser(actuel(), { supprimeLe: R.versIso(new Date()) }));
+      annoncer(p.nom + " : retiré.", () => essayer(() => ranger(reviser(actuel(), { supprimeLe: null }))));
+    }) });
+  }
+
+  function ajouterResponsable() {
+    return essayer(async () => {
+      const pris = doc.personnes.map((p) => p.nom);
+      let n = responsables().length + 1;
+      while (pris.includes("Responsable " + n)) n++;
+      const p = R.nouvelleResponsable(R.nouvelId("per"), n, meta, new Date());
+      await appliquer([{ collection: "personnes", objet: p },
+        { collection: "acces", objet: { id: R.nouvelId("acc"), personneId: p.id, role: "edition", portee: "tout", fratrieIds: [], suivi: R.suiviNeuf(meta, new Date()) } }]);
+      ouvrirResponsable(p);
+    });
+  }
+
+  /* ---------- Partie admin ---------- */
+
+  const codeAdmin = () => V.actif(meta.verrou, Date.now());
+  const garderVerrou = (verrou) => appliquer([], Object.assign({}, meta, { verrou }));
+  const champCode = () => el("input", { type: "password", inputMode: "numeric", autocomplete: "off", maxLength: 8 });
+
+  /* Fait l'action tout de suite, ou après le code s'il y en a un. */
+  function enAdmin(action) {
+    if (!estAdmin()) return;
+    if (!codeAdmin() || ouvert) return action();
+    const code = champCode();
+    ouvrir("Partie admin", el("div", { className: "pile" }, champ("Code", code), lien("Code oublié ?", demanderRetrait)), async () => {
+      const v = codeAdmin();
+      if (v) {
+        const pause = V.attente(v, Date.now());
+        if (pause) throw new Error("Trop d'essais. Réessaie dans " + Math.ceil(pause / 1000) + " secondes.");
+        const { juste, verrou } = await V.essayer(v, code.value, Date.now());
+        await garderVerrou(verrou);
+        code.value = "";
+        if (!juste) throw new Error("Ce code n'est pas le bon.");
+        if (v.retraitDemandeLe) annoncer("Le retrait du code est annulé.");
+      }
+      ouvert = true;
+      feuille.addEventListener("close", action, { once: true });
+    }, { action: "Ouvrir" });
+    code.focus();
+  }
+
+  function demanderRetrait() {
+    const le = V.retraitLe(codeAdmin());
+    if (le) return annoncerRetrait();
+    ouvrir("Code oublié", el("div", { className: "pile" },
+      el("p", {}, "Le code sera retiré dans 24 heures. Aucune donnée n'est effacée, et tout le monde peut continuer à noter."),
+      el("p", {}, "En attendant, l'accueil affiche la demande à tout le monde. Entrer le bon code l'annule.")),
+    () => garderVerrou(Object.assign({}, codeAdmin(), { retraitDemandeLe: Date.now() })), { action: "Demander le retrait" });
+  }
+  function annoncerRetrait() {
+    feuille.close();
+    annoncer("Le retrait est déjà demandé : la date est sur l'accueil.");
+  }
+
+  function ouvrirCode() {
+    const un = champCode(), deux = champCode();
+    ouvrir(codeAdmin() ? "Changer le code" : "Ajouter un code", el("div", { className: "pile" },
+      champ("Nouveau code, de 4 à 8 chiffres", un), champ("Le même code, encore une fois", deux),
+      el("p", { className: "doux" }, "Ne reprends pas le code de ton téléphone ou de ta banque. Le code vaut pour cet appareil seulement."),
+      el("p", { className: "doux" }, "Il évite les erreurs et les regards curieux, mais ce n'est pas une vraie sécurité : les données ne sont pas chiffrées, et quelqu'un qui s'y connaît peut les lire sur l'appareil.")), async () => {
+      if (!V.possible()) throw new Error("Cet appareil ne permet pas de protéger un code ici. Installe l'app depuis son adresse web pour l'utiliser.");
+      if (!V.formeValable(un.value)) throw new Error("Le code compte de 4 à 8 chiffres.");
+      if (un.value !== deux.value) throw new Error("Les deux codes sont différents.");
+      const verrou = await V.creer(un.value);
+      ouvert = true;
+      await garderVerrou(verrou);
+      annoncer("Code enregistré. Il sera demandé à la prochaine ouverture.");
+    });
+  }
+
+  function blocCode() {
+    const code = codeAdmin();
+    return el("section", { className: "bloc" }, el("h2", {}, "Code de la partie admin"),
+      el("p", { className: "doux" }, code ? "Le code est demandé à chaque ouverture de la partie admin." : "Sans code, chacun peut choisir un responsable admin dans la liste. Un code facultatif évite cela."),
+      bouton(code ? "Changer le code" : "Ajouter un code", ouvrirCode),
+      code && bouton("Retirer le code", () => essayer(async () => { await garderVerrou(null); annoncer("Le code est retiré."); })));
+  }
+
+  /* Choix du fond, chacun montré dans ses propres couleurs. */
+  function blocAmbiance() {
+    const garder = (nouveau) => { if (!A.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); };
+    const clarte = choix("Clair ou sombre", A.CLARTES, A.lire().clarte, () => { garder({ clarte: clarte.lire() }); montrer(); });
+    const apercus = el("div", { className: "fonds" }, A.FONDS.map(([cle, nom]) => {
+      return el("button", { type: "button", className: "fond-choix", "data-fond": cle, onclick: () => { garder({ fond: cle }); montrer(); } },
+        A.motif(cle, "motif-" + cle, .5), el("span", {}, nom));
+    }));
+    const montrer = () => {
+      for (const b of apercus.children) {
+        b.toggleAttribute("data-sombre", A.sombre());
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-fond") === A.lire().fond));
+      }
+    };
+    montrer();
+    return el("section", { className: "bloc" }, el("h2", {}, "Ambiance"), apercus, clarte.noeud,
+      el("p", { className: "doux" }, "Le choix reste sur cet appareil."));
+  }
+
+  function ecranReglages() {
+    const qui = choix("Qui utilise cet appareil ?", responsables().map((p) => [p.id, nomComplet(p)]), responsable().id,
+      () => essayer(() => { ouvert = false; return appliquer([], Object.assign({}, meta, { personneId: qui.lire() })); }));
+    const acces = estAdmin(), ferme = acces && codeAdmin() && !ouvert;
+    return [entete("Réglages", lien("Retour", aller("accueil"))),
+      el("div", { className: "pile" },
+        responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
+        blocAmbiance(),
+        (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
+          el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut noter et consulter l'historique.")),
+          ferme && bouton("Entrer le code", () => enAdmin(afficher), "principal")),
+        ...(acces && !ferme ? blocsAdmin() : []))];
+  }
+
+  function blocsAdmin() {
+    return [
+        el("section", { className: "bloc" }, el("h2", {}, "Enfants"),
+          doc.enfants.map((e) => el("button", { type: "button", className: "lien qui", onclick: () => ouvrirEnfant(e) }, badge(e), el("span", {}, e.prenom + (e.statut === "archive" ? " (archivé)" : "")))),
+          bouton("Ajouter un enfant", () => ouvrirEnfant())),
+        el("section", { className: "bloc" }, el("h2", {}, "Responsables"),
+          responsables().map((p) => el("button", { type: "button", className: "lien", onclick: () => ouvrirResponsable(p) }, nomComplet(p, estAdmin(p) && "admin", p.allaite && "allaite"))),
+          el("p", { className: "doux" }, "Touche un nom pour le changer, dire qui est cette personne, lui donner l'accès admin ou indiquer si elle allaite. Le réglage « Allaité ? » de chaque enfant passe avant."),
+          bouton("Ajouter un responsable", ajouterResponsable)),
+        blocCode(),
+        el("section", { className: "bloc" }, el("h2", {}, "Soins et médicaments"),
+          el("p", { className: "doux" }, "Ta liste sert de raccourci pendant la saisie. Elle n'indique aucune dose."),
+          doc.soins.filter((m) => !m.suivi.supprimeLe).sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map((m) =>
+            el("button", { type: "button", className: "lien", onclick: () => ouvrirSoin(m) }, logo(m.genre, 18), " " + m.nom + (m.enfantId === null ? " (pour tous)" : " (pour " + enfantDe(m.enfantId).prenom + ")"))),
+          bouton("Ajouter un soin ou un médicament", () => ouvrirSoin())),
+        el("section", { className: "bloc" }, el("h2", {}, "Sauvegarde"),
+          el("p", { className: "doux" }, meta.derniereSauvegarde ? "Dernière sauvegarde : " + new Date(meta.derniereSauvegarde).toLocaleString("fr-BE", { dateStyle: "long", timeStyle: "short" }) : "Aucune sauvegarde pour l'instant."),
+          el("p", { className: "doux" }, "Le fichier contient des données de santé et n'est pas chiffré : range-le dans un endroit privé."),
+          bouton("Faire une sauvegarde", exporter, "principal"), bouton("Restaurer une sauvegarde", importer)),
+        el("section", { className: "bloc" }, el("h2", {}, "Tes données"),
+          el("p", { className: "doux" }, "Tout reste sur cet appareil. L'app n'envoie rien sur Internet."),
+          bouton("Effacer toutes les données", toutEffacer, "danger"))];
+  }
+
+  function ecranBienvenue() {
+    const libre = estAdmin() && !codeAdmin();
+    return [entete("Bienvenue"), el("div", { className: "pile" },
+      el("p", {}, "Suis les repas, les couches et le sommeil de plusieurs bébés à la fois. Tout reste sur cet appareil."),
+      libre && bouton("Ajouter un enfant", () => ouvrirEnfant(), "principal"),
+      libre && bouton("Restaurer une sauvegarde", importer),
+      (doc.enfants.length > 0 || !libre) && lien("Réglages et enfants archivés", aller("reglages")))];
+  }
+
+  /* ---------- Sauvegarde ---------- */
+
+  async function noterSauvegarde() {
+    await appliquer([], Object.assign({}, meta, { derniereSauvegarde: R.versIso(new Date()) }));
+    annoncer("Sauvegarde créée.");
+  }
+
+  function exporter() {
+    return essayer(async () => {
+      const nom = "babytracker-" + pourChamp(new Date()).replace(/[T:]/g, "-") + ".json";
+      const fichier = new File([JSON.stringify(doc, null, 2)], nom, { type: "application/json" });
+      /* Sur téléphone, la feuille de partage permet de choisir où ranger le fichier. */
+      if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+        try {
+          await navigator.share({ files: [fichier] });
+          return await noterSauvegarde();
+        } catch (e) { if (e.name === "AbortError") return; }
+      }
+      const url = URL.createObjectURL(fichier);
+      const a = el("a", { href: url, download: nom });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      await noterSauvegarde();
+    });
+  }
+
+  function importer() {
+    const entree = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+    entree.addEventListener("cancel", () => entree.remove());
+    entree.addEventListener("change", () => essayer(async () => {
+      const fichier = entree.files[0];
+      entree.remove();
+      if (!fichier) return;
+      let recu;
+      try { recu = R.migrer(JSON.parse(await fichier.text())); } catch (e) { throw new Error("Ce fichier n'est pas lisible. Rien n'a été modifié."); }
+      const erreur = R.erreurDocument(recu);
+      if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
+
+      if (recu.espace.id === doc.espace.id) {
+        const { changements, bilan } = R.fusionner(doc, recu);
+        await appliquer(changements);
+        annoncer(bilan.ajoutes + " ajout(s), " + bilan.misAJour + " mise(s) à jour." + (bilan.conflits ? " " + bilan.conflits + " différence(s) : la version de cet appareil est gardée." : ""));
+        return;
+      }
+      if (doc.enfants.length && !confirm("Cette sauvegarde vient d'un autre appareil. Elle va REMPLACER définitivement toutes les données présentes ici. Continuer ?")) return;
+      const appareil = { id: R.nouvelId("app"), nom: "Cet appareil" };
+      recu.appareils.push(appareil);
+            const m = { personneId: (R.admins(recu)[0] || recu.personnes[0]).id, appareilId: appareil.id, derniereSauvegarde: R.versIso(new Date()), verrou: codeAdmin() };
+      await stockage.remplacer(recu, m);
+      doc = recu; meta = m; vue = "accueil"; ecartes.clear();
+      afficher();
+      annoncer("Sauvegarde restaurée.");
+    }));
+    document.body.append(entree);
+    entree.click();
+  }
+
+  function toutEffacer() {
+    if (!confirm("Effacer définitivement tous les enfants et toutes les saisies de cet appareil ? Cette action ne peut pas être annulée.")) return;
+    return essayer(async () => {
+      const neuf = R.documentVide(new Date());
+      await stockage.remplacer(neuf.doc, neuf.meta);
+      doc = neuf.doc; meta = neuf.meta; vue = "accueil"; ecartes.clear();
+      afficher();
+      annoncer("Toutes les données sont effacées.");
+    });
+  }
+
+  /* ---------- Démarrage ---------- */
+
+  const pourQui = el("p", { className: "pour" });
+  function afficher() {
+    doc.enfants = R.trierEnfants(doc.enfants);
+    if (vue === "fiche" && !actifs().some((e) => e.id === fiche)) vue = "accueil";
+    const accueil = vue === "accueil" && actifs().length > 0;
+    const ecrans = { fiche: ecranFiche, historique: ecranHistorique, reglages: ecranReglages };
+    ecran.replaceChildren(...(ecrans[vue] || (accueil ? ecranAccueil : ecranBienvenue))());
+    document.body.classList.toggle("plein", vue === "historique" && mode !== "liste");
+    dessinerVue();
+    barre.hidden = !accueil;
+    const choisis = selection().map((e) => e.prenom);
+    pourQui.hidden = actifs().length < 2;
+    pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Personne n'est sélectionné : touche une carte, ou choisis dans le menu.";
+  }
+
+  async function recharger() {
+    const lu = await stockage.charger();
+    if (!lu) return false;
+    doc = R.migrer(lu.doc); meta = lu.meta;
+    /* Avant 0.6.0, ce réglage était enregistré autrement : on le reporte sur la personne. */
+    if ("utilisateur" in meta) {
+      const { utilisateur, ...reste } = meta;
+      const p = doc.personnes.find((x) => x.id === meta.personneId);
+      const objet = p && utilisateur ? R.reviser(p, { allaite: utilisateur === "mere" }, meta, new Date()) : null;
+      await stockage.enregistrer(objet ? [{ collection: "personnes", objet }] : [], reste);
+      if (objet) doc.personnes = doc.personnes.map((x) => x.id === objet.id ? objet : x);
+      meta = reste;
+    }
+    return true;
+  }
+
+  async function demarrer() {
+    barre.append(pourQui, el("div", { className: "rang" }, bouton("+ Repas", () => ouvrirSaisie("repas"), "principal"), bouton("+ Couche", () => ouvrirSaisie("couche")), bouton("+ Sommeil", () => ouvrirSaisie("sommeil"))),
+      el("div", { className: "rang second" }, bouton("+\u00a0Température", () => ouvrirSaisie("temperature")), bouton("+ Soin, médicament", () => ouvrirSaisie("soin")), bouton("+\u00a0Loisir", () => ouvrirSaisie("loisir"))));
+    try {
+      if (!(await recharger())) {
+        const neuf = R.documentVide(new Date());
+        await stockage.remplacer(neuf.doc, neuf.meta);
+        doc = neuf.doc; meta = neuf.meta;
+      }
+    } catch (e) {
+      console.error(e);
+      ecran.replaceChildren(entete("Stockage indisponible"), el("p", {}, "L'app ne peut pas enregistrer de données ici. La navigation privée bloque parfois le stockage : ouvre l'app dans une fenêtre normale."));
+      return;
+    }
+    afficher();
+    setInterval(() => { if ((vue === "accueil" || vue === "fiche") && !feuille.open && !document.hidden) afficher(); }, 30000);
+    addEventListener("resize", dessinerVue);
+    document.addEventListener("visibilitychange", async () => {
+      if (document.hidden) ouvert = false;
+      if (document.hidden || feuille.open) return;
+      try { await recharger(); afficher(); } catch (e) { console.error(e); }
+    });
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      navigator.serviceWorker.register("sw.js").catch((e) => console.error(e));
+    }
+  }
+  demarrer();
+})();

@@ -1,0 +1,303 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const R = require("../js/regles.js");
+
+const T = new Date("2026-12-26T12:00:00+01:00");
+const meta = { personneId: "per-1", appareilId: "app-1" };
+const evt = (id, enfantId, type, heuresAvant, details, plus) => Object.assign({
+  id, enfantId, saisieGroupeeId: null, type, debut: R.versIso(+T - heuresAvant * 3600000), fin: null,
+  details, note: "", suivi: R.suiviNeuf(meta, T) }, plus);
+const bib = (id, enf, h, prep, bus) => evt(id, enf, "biberon", h, { lait: null, mlProposes: prep, mlBus: bus, regurgite: false });
+const tetee = (id, enf, h) => evt(id, enf, "allaitement", h, { minGauche: 10, minDroite: null, regurgite: false });
+function docAvec(evenements) {
+  const { doc } = R.documentVide(T);
+  doc.enfants = ["lea", "tom"].map((id) => ({ id, fratrieId: doc.fratries[0].id, prenom: id, couleur: "bleu",
+    dateNaissance: "2026-11-02", datePrevue: null, statut: "actif", suivi: R.suiviNeuf(meta, T) }));
+  doc.evenements = evenements;
+  return doc;
+}
+
+test("versIso garde l'instant et le décalage", () => {
+  const s = R.versIso(T);
+  assert.equal(Date.parse(s), +T);
+  assert.match(s, /[+-]\d\d:\d\d$/);
+});
+
+test("le total compte le lait bu, pas le lait préparé, et sépare les tétées", () => {
+  const r = R.resumeEnfant([bib("a", "lea", 1, 100, 90), bib("b", "lea", 5, 120, 70), tetee("c", "lea", 3), bib("d", "tom", 2, 100, 100)], "lea", T);
+  assert.deepEqual(r.total24h, { ml: 160, biberons: 2, tetees: 1 });
+  assert.equal(r.repas.id, "a");
+});
+
+test("les repas de plus de 24 h et les saisies supprimées sont exclus", () => {
+  const efface = R.reviser(bib("b", "lea", 2, 100, 100), { supprimeLe: R.versIso(T) }, meta, T);
+  const r = R.resumeEnfant([bib("a", "lea", 24, 100, 100), efface, bib("c", "lea", 23.9, 50, 50)], "lea", T);
+  assert.equal(r.total24h.ml, 50);
+  assert.equal(r.repas.id, "c");
+});
+
+test("corriger un repas met le total à jour et augmente la révision", () => {
+  const a = bib("a", "lea", 1, 100, 100);
+  const b = R.reviser(a, { details: { ...a.details, mlBus: 60 } }, meta, T);
+  assert.equal(b.suivi.revision, 2);
+  assert.equal(R.consommation([b]).ml, 60);
+  assert.equal(a.details.mlBus, 100);
+});
+
+test("annuler une suppression restaure l'événement avec une révision plus haute", () => {
+  const a = bib("a", "lea", 1, 100, 100);
+  const s = R.reviser(a, { supprimeLe: R.versIso(T) }, meta, T);
+  const r = R.reviser(s, { supprimeLe: null }, meta, T);
+  assert.equal(r.suivi.supprimeLe, null);
+  assert.equal(r.suivi.revision, 3);
+  assert.equal("supprimeLe" in r, false);
+});
+
+test("sommeil en cours distingué du sommeil terminé", () => {
+  const r = R.resumeEnfant([evt("s", "lea", "sommeil", 2, { periode: "sieste" }),
+    evt("t", "lea", "sommeil", 6, { periode: "nuit" }, { fin: R.versIso(+T - 5 * 3600000) })], "lea", T);
+  assert.equal(r.sommeilEnCours.id, "s");
+  assert.equal(r.sommeil.id, "t");
+});
+
+test("saisies impossibles refusées", () => {
+  assert.equal(R.erreurEvenement(bib("a", "lea", 1, 100, 0), T), null);
+  assert.ok(R.erreurEvenement(bib("a", "lea", 1, 100, 110), T));
+  assert.ok(R.erreurEvenement(bib("a", "lea", 1, 100, -10), T));
+  assert.ok(R.erreurEvenement(bib("a", "lea", 1, NaN, 0), T));
+  assert.ok(R.erreurEvenement(bib("a", "lea", -1, 100, 90), T));
+  assert.ok(R.erreurEvenement(evt("c", "lea", "couche", 1, { urine: false, selles: false }), T));
+  assert.ok(R.erreurEvenement(evt("s", "lea", "sommeil", 1, {}, { fin: R.versIso(+T - 7200000) }), T));
+});
+
+test("durées lisibles", () => {
+  assert.equal(R.duree(30000), "< 1 min");
+  assert.equal(R.duree(12 * 60000), "12 min");
+  assert.equal(R.duree(130 * 60000), "2 h 10");
+  assert.equal(R.duree(180 * 60000), "3 h");
+  assert.equal(R.duree(72 * 3600000), "3 jours");
+});
+
+test("fusion : la révision la plus haute gagne et une suppression ne revient pas", () => {
+  const a = bib("a", "lea", 1, 100, 100);
+  const local = docAvec([R.reviser(a, { supprimeLe: R.versIso(T) }, meta, T)]);
+  const recu = JSON.parse(JSON.stringify({ ...local, evenements: [a, bib("b", "tom", 1, 80, 80)] }));
+  const { doc, bilan } = R.fusionner(local, recu);
+  assert.deepEqual(bilan, { ajoutes: 1, misAJour: 0, conflits: 0 });
+  assert.ok(doc.evenements.find((e) => e.id === "a").suivi.supprimeLe);
+  assert.equal(R.fusionner(recu, local).bilan.misAJour, 1);
+});
+
+test("fusion : même révision, contenu différent, la version locale reste et le conflit est compté", () => {
+  const local = docAvec([bib("a", "lea", 1, 100, 100)]);
+  const recu = JSON.parse(JSON.stringify(local));
+  assert.equal(R.fusionner(local, recu).bilan.conflits, 0);
+  recu.evenements[0].details.mlBus = 50;
+  const r = R.fusionner(local, recu);
+  assert.equal(r.bilan.conflits, 1);
+  assert.equal(r.doc.evenements[0].details.mlBus, 100);
+});
+
+test("fichiers de sauvegarde abîmés refusés", () => {
+  const bon = docAvec([bib("a", "lea", 1, 100, 100)]);
+  const abime = (f) => { const d = JSON.parse(JSON.stringify(bon)); f(d); return R.erreurDocument(d); };
+  assert.equal(R.erreurDocument(bon), null);
+  assert.ok(R.erreurDocument(null));
+  assert.ok(R.erreurDocument([]));
+  assert.ok(abime((d) => delete d.enfants));
+  assert.ok(abime((d) => { d.evenements[0].enfantId = "inconnu"; }));
+  assert.ok(abime((d) => { d.evenements[0].details.mlBus = "100"; }));
+  assert.ok(abime((d) => { d.enfants[0].couleur = "x"; }));
+  assert.ok(abime((d) => { d.evenements.push(d.evenements[0]); }));
+  assert.match(abime((d) => { d.versionFormat = 3; }), /plus récente/);
+});
+
+test("âge", () => {
+  assert.equal(R.age("2026-12-25", T), "1 jour");
+  assert.equal(R.age("2026-11-02", T), "7 semaines");
+  assert.equal(R.age("2026-06-27", T), "5 mois");
+  assert.equal(R.age("2027-01-10", T), "");
+});
+
+test("l'échelle du biberon suit l'âge corrigé et s'agrandit au besoin", () => {
+  const max = (dateNaissance, datePrevue, q) => R.echelleBiberon({ dateNaissance, datePrevue }, T, q || 0).max;
+  assert.equal(max("2026-12-10", null), 120);
+  assert.equal(max("2026-11-02", null), 240);
+  assert.equal(max("2026-11-02", "2026-12-20"), 120);
+  assert.equal(max("2026-11-02", "2027-01-20"), 120);
+  assert.equal(max("2026-05-01", null), 330);
+  assert.equal(max(null, null), 240);
+  assert.equal(max("2026-12-10", null, 121), 240);
+  assert.equal(max("2026-12-10", null, 9999), 500);
+});
+
+test("jauges facultatives : absentes ou de 1 à 5", () => {
+  const c = (q) => R.erreurEvenement(evt("c", "lea", "couche", 1, { urine: true, selles: false, quantiteUrine: q }), T);
+  assert.ok(R.erreurEvenement(evt("c", "lea", "couche", 1, { urine: false, selles: true, quantiteSelles: 6 }), T));
+  for (const q of [undefined, null, 1, 5]) assert.equal(c(q), null);
+  for (const q of [0, 6, "3", 2.5]) assert.ok(c(q));
+});
+
+test("l'ordre des enfants ne dépend pas du stockage", () => {
+  const e = (id, prenom, ordre) => ({ id, prenom, ordre });
+  const noms = (l) => R.trierEnfants(l).map((x) => x.prenom).join();
+  const l = [e("z", "Zoé", 1), e("a", "Adam", 2), e("m", "Tom"), e("n", "Léa")];
+  assert.equal(noms(l), "Léa,Tom,Zoé,Adam");
+  assert.equal(noms(l.slice().reverse()), "Léa,Tom,Zoé,Adam");
+});
+
+test("rot : oui, non ou non noté", () => {
+  const b = (rot) => { const e = bib("a", "lea", 1, 100, 100); e.details.rot = rot; return R.erreurEvenement(e, T); };
+  for (const r of [undefined, null, "oui", "non"]) assert.equal(b(r), null);
+  for (const r of [true, "", "peut-être"]) assert.ok(b(r));
+});
+
+test("repas proposé : enfant, puis appareil, puis dernier repas", () => {
+  const p = (allaite, qui, repas, biberon) => { const r = R.repasPropose({ allaite }, qui, repas, biberon); return r.type + "/" + r.lait; };
+  const art = bib("a", "lea", 1, 100, 100); art.details.lait = "artificiel";
+  assert.equal(p(undefined, null, null, null), "biberon/maternel");
+  assert.equal(p(null, true, null, null), "allaitement/maternel");
+  assert.equal(p(true, false, null, art), "biberon/maternel");
+  assert.equal(p(false, true, tetee("t", "lea", 1), null), "biberon/artificiel");
+  assert.equal(p(null, null, tetee("t", "lea", 1), art), "allaitement/artificiel");
+});
+
+test("postérieur : de 0 (rien vu) à 5, ou non noté", () => {
+  const c = (n) => R.erreurEvenement(evt("c", "lea", "couche", 1, { urine: true, posterieurRougeur: n, posterieurBoutons: n }), T);
+  for (const n of [undefined, null, 0, 5]) assert.equal(c(n), null);
+  for (const n of [-1, 6, "2"]) assert.ok(c(n));
+});
+
+test("bilan du jour : sommeil coupé à minuit, chevauchements comptés une fois", () => {
+  const h = (j, hh, mm) => new Date(2026, 11, j, hh, mm || 0);
+  const som = (id, a, b) => evt(id, "lea", "sommeil", 0, {}, { debut: R.versIso(a), fin: b && R.versIso(b) });
+  const l = [som("a", h(24, 22), h(25, 6)), som("b", h(25, 5), h(25, 7)), som("c", h(25, 23), null)];
+  const H = 3600000, now = h(26, 2);
+  assert.equal(R.bilanJour(l, h(24, 12), now).sommeil, 2 * H);
+  assert.equal(R.bilanJour(l, h(25, 12), now).sommeil, 8 * H);
+  assert.equal(R.bilanJour(l, h(26, 12), now).sommeil, 2 * H);
+});
+
+test("bilan du jour : couches, repas et rots", () => {
+  const J = new Date(2026, 11, 26, 9);
+  const a = (e) => Object.assign(e, { debut: R.versIso(J) });
+  const rot = a(bib("a", "lea", 0, 100, 80)); rot.details.rot = "oui";
+  const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
+    a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
+  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 80, sommeil: 0,
+    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0 });
+  assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
+});
+
+test("changement d'heure : les jours se suivent et durent leur vraie durée", { skip: process.env.TZ !== "Europe/Brussels" }, () => {
+  const d = new Date(2026, 9, 25);
+  assert.equal(R.decalerJour(d, 1) - d, 25 * 3600000);
+  assert.equal(R.versIso(R.decalerJour(new Date(2026, 2, 29), 1)).slice(0, 10), "2026-03-30");
+  const nuit = evt("n", "lea", "sommeil", 0, {}, { debut: R.versIso(new Date(2026, 9, 24, 22)), fin: R.versIso(new Date(2026, 9, 25, 6)) });
+  assert.equal(R.bilanJour([nuit], d, T).sommeil, 7 * 3600000);
+});
+
+test("le rot se propose 15 minutes après le repas, pas plus", () => {
+  const M = 60000;
+  const repas = (e, minAvant, creeAvant) => { e.debut = R.versIso(+T - minAvant * M); if (creeAvant === null) delete e.suivi.creeLe; else e.suivi.creeLe = R.versIso(+T - creeAvant * M); return e; };
+  const b = (m, c) => R.peutNoterRot(repas(bib("a", "lea", 0, 100, 100), m, c), T);
+  assert.equal(b(14, 14), true);
+  assert.equal(b(15, 15), false);
+  assert.equal(b(35, 14), true, "biberon commencé il y a 35 min, enregistré il y a 14 min");
+  assert.equal(b(35, 15), false);
+  assert.equal(b(180, 1), false, "repas noté longtemps après");
+  assert.equal(b(20, null), false, "ancienne saisie");
+  const t = repas(tetee("t", "lea", 0), 20, null);
+  assert.equal(R.peutNoterRot(t, T), true, "tétée de 10 min commencée il y a 20 min");
+  t.details.rot = "oui";
+  assert.equal(R.peutNoterRot(t, T), false);
+});
+
+test("une sauvegarde de l'ancien format est convertie, sans être modifiée sur place", () => {
+  const v1 = docAvec([bib("a", "lea", 1, 100, 100)]);
+  v1.versionFormat = 1; delete v1.soins; v1.personnes = [{ id: "p", nom: "Parent", compteId: null }];
+  assert.ok(R.erreurDocument(v1));
+  assert.equal(R.erreurDocument(R.migrer(v1)), null);
+  assert.equal(R.migrer(v1).personnes[0].nom, "Responsable 1");
+  assert.equal(v1.versionFormat, 1);
+  assert.equal(R.migrer(null), null);
+});
+
+test("température et médicament : saisies contrôlées", () => {
+  const t = (valeur) => R.erreurEvenement(evt("t", "lea", "temperature", 1, { valeur, methode: null }), T);
+  for (const v of [30, 37.4, 45]) assert.equal(t(v), null);
+  for (const v of [null, NaN, 3.7, 374, "37"]) assert.ok(t(v));
+  const m = (nom, dose, unite) => R.erreurEvenement(evt("m", "lea", "medicament", 1, { nom, dose, unite }), T);
+  assert.equal(m("Vitamine D", null, null), null);
+  assert.equal(m("Vitamine D", 0.5, "ml"), null);
+  for (const a of [["", 1, "ml"], ["A", 1, null], ["A", 0, "ml"], ["A", NaN, "ml"], ["A", -1, "ml"]]) assert.ok(m(...a), String(a));
+});
+
+test("liste de soins par enfant ou pour tous, et dernière fois du bon enfant", () => {
+  const s = R.suiviNeuf(meta, T), g = "medicament";
+  const l = [{ id: "1", genre: g, nom: "Zinc", enfantId: null, suivi: s }, { id: "2", genre: "soin", nom: "Bandage", enfantId: "tom", suivi: s },
+    { id: "3", genre: g, nom: "zinc ", enfantId: "lea", suivi: s }, { id: "4", genre: g, nom: "Vieux", enfantId: null, suivi: { ...s, supprimeLe: s.modifieLe } }];
+  assert.deepEqual(R.soinsPour(l, "tom").map((m) => m.nom), ["Bandage", "Zinc"]);
+  assert.equal(R.soinsPour(l, "lea").length, 1);
+  const p = (id, enf, h, nom, type) => evt(id, enf, type || g, h, { nom, dose: null, unite: null });
+  const e = [p("a", "lea", 5, "Paracétamol"), p("b", "lea", 2, "paracetamol "), p("c", "tom", 1, "Paracétamol"), p("d", "lea", 1, "Paracétamol", "soin")];
+  assert.equal(R.derniereFois(e, "lea", g, "PARACÉTAMOL").id, "b");
+  assert.equal(R.derniereFois(e, "tom", g, "Zinc"), null);
+  assert.equal(R.erreurEvenement(evt("s", "lea", "soin", 1, { nom: "Bandage" }), T), null);
+  assert.ok(R.erreurEvenement(evt("s", "lea", "soin", 1, { nom: " " }), T));
+});
+
+test("soins prévus : bon enfant, bon jour, bon soin", () => {
+  const N = new Date(2026, 11, 26, 12), s = R.suiviNeuf(meta, N);
+  const p = (enfantId, fois) => ({ enfantId, fois: fois || null, dose: null, unite: null });
+  const l = [{ id: "1", genre: "soin", nom: "Attelle", enfantId: null, suivi: s, prevus: [p("lea", 2)] }, { id: "2", genre: "medicament", nom: "Fer", enfantId: "tom", suivi: s, prevus: [p("tom")] },
+    { id: "3", genre: "soin", nom: "Bain", enfantId: null, suivi: s }, { id: "4", genre: "soin", nom: "Vieux", enfantId: null, suivi: { ...s, supprimeLe: s.modifieLe }, prevus: [p("lea")] }];
+  const e = (id, enf, nom, h, j) => Object.assign(evt(id, enf, "soin", 0, { nom }), { debut: R.versIso(new Date(2026, 11, j || 26, h)) });
+  const r = R.soinsPrevus(l, [e("a", "lea", "attelle", 9), e("b", "tom", "Attelle", 9), e("c", "lea", "Attelle", 9, 25), e("d", "lea", "Attelle", 8)], "lea", N);
+  assert.deepEqual(r.map((x) => [x.soin.nom, x.notes.map((n) => n.id).join()]), [["Attelle", "d,a"]]);
+  assert.equal(R.soinsPrevus(l, [], "tom", N)[0].notes.length, 0);
+  assert.equal(R.erreurPrevu(p("lea", 3)), null);
+  assert.ok(R.erreurPrevu(p("lea", 25)));
+  assert.ok(R.erreurPrevu({ enfantId: "lea", fois: null, dose: 2, unite: null }));
+  const d = docAvec([]); d.soins = [l[0]];
+  assert.equal(R.erreurDocument(d), null);
+  d.soins = [{ ...l[0], prevus: [p("inconnu")] }];
+  assert.ok(R.erreurDocument(d));
+});
+
+test("qualificatif d'un responsable : libre, facultatif, sans effet sur les anciens fichiers", () => {
+  const d = docAvec([]), p = d.personnes[0];
+  for (const [v, bon] of [[undefined, true], [null, true], ["Marraine de cœur", true], ["", false], ["x".repeat(41), false], [3, false]]) {
+    p.qualite = v;
+    assert.equal(R.erreurDocument(d) === null, bon, String(v));
+  }
+});
+
+test("accès admin : un droit par personne, et jamais zéro admin", () => {
+  const d = docAvec([]), N = new Date(), un = d.personnes[0], deux = R.nouvelleResponsable("per_2", 2, meta, N);
+  d.personnes.push(deux); d.acces.push({ id: "acc_2", personneId: "per_2", role: "edition", portee: "tout", fratrieIds: [] });
+  assert.deepEqual(R.admins(d), [un]);
+  assert.equal(R.erreurDocument(d), null);
+  un.suivi.supprimeLe = R.versIso(N);
+  assert.deepEqual(R.admins(d), [deux]);
+  un.suivi.supprimeLe = null;
+  const recu = structuredClone(d); recu.acces[1] = { ...recu.acces[1], role: "admin", suivi: R.suiviNeuf(meta, N) };
+  assert.equal(R.fusionner(d, recu).doc.acces[1].role, "admin");
+  assert.equal(R.fusionner(recu, d).doc.acces[1].role, "admin");
+  d.acces[1].role = "chef";
+  assert.ok(R.erreurDocument(d));
+});
+
+test("loisirs : contrôle, logo et bilan", () => {
+  const l = (activite, nom, minutes) => evt("x", "lea", "loisir", 1, { activite, nom: nom ?? null, minutes: minutes ?? null });
+  for (const e of [l("jeu"), l("ecran", null, 20), l("autre", "Musique", 720)]) assert.equal(R.erreurEvenement(e), null);
+  for (const e of [l("sport"), l("autre"), l("autre", " "), l("jeu", "x"), l("livre", null, 0), l("livre", null, 721)]) assert.ok(R.erreurEvenement(e));
+  assert.deepEqual(R.logosDe(l("promenade")), ["promenade"]);
+  const N = new Date(2026, 11, 26, 12), e = Object.assign(l("ecran", null, 20), { debut: R.versIso(new Date(2026, 11, 26, 9)) });
+  const b = R.bilanJour([e], N, N);
+  assert.equal(b.ecran, 1); assert.equal(b.jeu, 0);
+});
+test("conseils sur les écrans : tranche d'âge", () => {
+  const N = new Date(2026, 11, 26, 12);
+  for (const [d, t] of [["2026-11-01", 0], ["2024-12-27", 0], ["2024-12-26", 2], ["2021-12-27", 2], ["2021-12-26", 5], [null, null]]) assert.equal(R.trancheEcran(d, N), t, d);
+});

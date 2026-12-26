@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "BabyTracker Multi",
+  "short_name": "BabyTracker",
+  "description": "Suivi des repas, couches et sommeil de plusieurs bébés, sur ton appareil.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f3ee",
+  "theme_color": "#f6f3ee",
+  "icons": [
+    { "src": "icons/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icone-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icone-512-masque.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

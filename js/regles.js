@@ -1,0 +1,420 @@
+/* Règles de calcul de l'app. Aucune dépendance à l'écran ni au stockage :
+   ce fichier peut être réutilisé tel quel aux niveaux 2 et 3. */
+(function (racine, fabrique) {
+  if (typeof module === "object" && module.exports) module.exports = fabrique();
+  else racine.Regles = fabrique();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  const VERSION_FORMAT = 2;
+  const COLLECTIONS = ["fratries", "enfants", "personnes", "acces", "appareils", "soins", "evenements"];
+  const COULEURS = ["orange", "bleu", "vert", "violet", "rose", "ocre"];
+  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir"];
+  const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "ecran", "autre"];
+  const HEURE = 3600000;
+  const JOUR = 24 * HEURE;
+
+  function nouvelId(prefixe) {
+    const octets = crypto.getRandomValues(new Uint8Array(16));
+    return prefixe + "-" + Array.from(octets, (o) => o.toString(16).padStart(2, "0")).join("");
+  }
+
+  const deux = (n) => String(Math.trunc(Math.abs(n))).padStart(2, "0");
+
+  /* 2026-12-26T03:10:00+01:00 : l'heure locale et son décalage sont conservés. */
+  function versIso(date) {
+    const d = new Date(date);
+    const dec = -d.getTimezoneOffset();
+    return d.getFullYear() + "-" + deux(d.getMonth() + 1) + "-" + deux(d.getDate()) +
+      "T" + deux(d.getHours()) + ":" + deux(d.getMinutes()) + ":" + deux(d.getSeconds()) +
+      (dec < 0 ? "-" : "+") + deux(dec / 60) + ":" + deux(dec % 60);
+  }
+
+  /* Rôles prévus par le modèle. Pour l'instant l'app propose « admin » ou « edition ». */
+  const ROLES = ["admin", "edition", "lecture"];
+  /* Les responsables qui ont l'accès admin. S'il n'en reste aucun, par exemple après une fusion,
+     tout le monde l'a : sinon plus personne ne pourrait rendre cet accès. */
+  function admins(doc) {
+    const ici = doc.personnes.filter((p) => !p.suivi.supprimeLe);
+    const oui = ici.filter((p) => doc.acces.some((a) => a.personneId === p.id && a.role === "admin"));
+    return oui.length ? oui : ici;
+  }
+
+  /* Une personne responsable. « allaite » : vrai, faux ou null (non précisé), au choix de chacun.
+     « qualite » : un mot libre (« Mamy », « Babysitter »…) ou null. Il s'affiche, et ne change rien d'autre. */
+  function nouvelleResponsable(id, numero, meta, maintenant) {
+    return { id, nom: "Responsable " + numero, compteId: null, qualite: null, allaite: null, suivi: suiviNeuf(meta, maintenant) };
+  }
+
+  function documentVide(maintenant) {
+    const personneId = nouvelId("per");
+    const appareilId = nouvelId("app");
+    const fratrieId = nouvelId("fra");
+    return {
+      doc: {
+        versionFormat: VERSION_FORMAT,
+        espace: { id: nouvelId("esp"), nom: "Ma famille", type: "famille", niveau: 1, creeLe: versIso(maintenant) },
+        fratries: [{ id: fratrieId, nom: "Mes enfants" }],
+        enfants: [],
+        personnes: [nouvelleResponsable(personneId, 1, { personneId, appareilId }, maintenant)],
+        acces: [{ id: nouvelId("acc"), personneId, role: "admin", portee: "tout", fratrieIds: [] }],
+        appareils: [{ id: appareilId, nom: "Cet appareil" }],
+        soins: [],
+        evenements: []
+      },
+      meta: { personneId, appareilId, derniereSauvegarde: null }
+    };
+  }
+
+  /* Met au format actuel les données d'une version précédente.
+     Format 2 : liste de soins, et responsables nommés avec un suivi. */
+  function migrer(doc) {
+    if (!doc || doc.versionFormat !== 1) return doc;
+    const date = (doc.espace && doc.espace.creeLe) || "2026-01-01T00:00:00+01:00";
+    const personnes = !Array.isArray(doc.personnes) ? doc.personnes : doc.personnes.map((p, i) => p && Object.assign({ allaite: null }, p, {
+      nom: !p.nom || p.nom === "Parent" ? "Responsable " + (i + 1) : p.nom,
+      suivi: p.suivi || { auteurId: p.id, appareilId: null, revision: 1, creeLe: date, modifieLe: date, supprimeLe: null }
+    }));
+    return Object.assign({}, doc, { versionFormat: 2, soins: doc.soins || [], personnes });
+  }
+
+  /* « Doliprané » et « doliprane  » désignent le même produit. */
+  const cleNom = (nom) => nom.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLowerCase();
+
+  const memeSoin = (a, b) => a.genre === b.genre && cleNom(a.nom) === cleNom(b.nom);
+
+  /* Soins et médicaments de la liste valables pour un enfant : les siens et ceux de tous. */
+  function soinsPour(liste, enfantId) {
+    return liste.filter((m) => !m.suivi.supprimeLe && (m.enfantId === null || m.enfantId === enfantId))
+      .sort((a, b) => a.nom.localeCompare(b.nom, "fr"))
+      .filter((m, i, l) => l.findIndex((x) => memeSoin(x, m)) === i);
+  }
+  /* Soins prévus chaque jour pour un enfant, avec les saisies du jour qui y répondent.
+     Un soin prévu sans saisie est « non noté » : l'app ne sait pas s'il a été fait. */
+  function soinsPrevus(liste, evenements, enfantId, maintenant) {
+    const de = +decalerJour(maintenant, 0), a = +decalerJour(maintenant, 1);
+    return liste.filter((s) => !s.suivi.supprimeLe && (s.enfantId === null || s.enfantId === enfantId))
+      .map((soin) => ({ soin, prevu: (soin.prevus || []).find((p) => p.enfantId === enfantId) })).filter((x) => x.prevu)
+      .map((x) => Object.assign(x, { notes: evenements.filter((e) => !e.suivi.supprimeLe && e.enfantId === enfantId && e.type === x.soin.genre &&
+        cleNom(e.details.nom) === cleNom(x.soin.nom) && debut(e) >= de && debut(e) < a).sort((m, n) => debut(m) - debut(n)) }))
+      .sort((x, y) => x.soin.nom.localeCompare(y.soin.nom, "fr"));
+  }
+  function erreurPrevu(p) {
+    if (!p || typeof p.enfantId !== "string") return "Le soin prévu n'est pas valable.";
+    if (p.fois !== null && !entier(p.fois, 1, 24)) return "Le nombre de fois par jour va de 1 à 24.";
+    return erreurDose(p);
+  }
+
+  /* Tranche d'âge des conseils sur les écrans : 0 = avant 2 ans, 2 = de 2 à 4 ans, 5 = 5 ans et plus,
+     null = âge inconnu. L'âge part de la naissance, même pour un bébé né avant terme : les pages
+     consultées ne parlent pas d'âge corrigé. */
+  function trancheEcran(dateNaissance, maintenant) {
+    if (!dateNaissance) return null;
+    const [a, m, j] = dateNaissance.split("-").map(Number), n = new Date(maintenant);
+    const ans = n.getFullYear() - a - (n.getMonth() + 1 < m || (n.getMonth() + 1 === m && n.getDate() < j) ? 1 : 0);
+    return ans < 2 ? 0 : ans < 5 ? 2 : 5;
+  }
+
+  const derniereFois = (evenements, enfantId, genre, nom) => dernier(evenements, enfantId, (e) => e.type === genre && cleNom(e.details.nom) === cleNom(nom));
+
+  function suiviNeuf(meta, maintenant) {
+    return { auteurId: meta.personneId, appareilId: meta.appareilId, revision: 1, creeLe: versIso(maintenant), modifieLe: versIso(maintenant), supprimeLe: null };
+  }
+
+  /* Nouvelle version d'un objet : la révision augmente toujours, même pour une annulation. */
+  function reviser(actuel, changements, meta, maintenant) {
+    const suivi = Object.assign({}, actuel.suivi, {
+      auteurId: meta.personneId, appareilId: meta.appareilId,
+      revision: actuel.suivi.revision + 1, modifieLe: versIso(maintenant)
+    });
+    if ("supprimeLe" in changements) suivi.supprimeLe = changements.supprimeLe;
+    const suite = Object.assign({}, actuel, changements, { suivi });
+    delete suite.supprimeLe;
+    return suite;
+  }
+
+  /* Ordre d'affichage fixe : celui de l'ajout. Le stockage ne garantit aucun ordre.
+     Les fiches de la 0.1.0 n'ont pas de champ « ordre » : elles passent d'abord, par prénom. */
+  function trierEnfants(enfants) {
+    return enfants.slice().sort((a, b) => (a.ordre || 0) - (b.ordre || 0) || a.prenom.localeCompare(b.prenom, "fr") || (a.id < b.id ? -1 : 1));
+  }
+
+  const estRepas = (e) => e.type === "biberon" || e.type === "allaitement";
+  const vivants = (evenements) => evenements.filter((e) => !e.suivi.supprimeLe);
+  const debut = (e) => Date.parse(e.debut);
+
+  function mlBus(prepare, reste) { return prepare - reste; }
+
+  function dernier(evenements, enfantId, filtre) {
+    let trouve = null;
+    for (const e of evenements) {
+      if (e.enfantId !== enfantId || e.suivi.supprimeLe || !filtre(e)) continue;
+      if (!trouve || debut(e) > debut(trouve)) trouve = e;
+    }
+    return trouve;
+  }
+
+  /* Seuls les millilitres bus s'additionnent. Les tétées sont comptées à part. */
+  function consommation(evenements) {
+    const r = { ml: 0, biberons: 0, tetees: 0 };
+    for (const e of evenements) {
+      if (e.suivi.supprimeLe) continue;
+      if (e.type === "biberon") { r.ml += e.details.mlBus; r.biberons++; }
+      if (e.type === "allaitement") r.tetees++;
+    }
+    return r;
+  }
+
+  function resumeEnfant(evenements, enfantId, maintenant) {
+    const t = +maintenant;
+    const siens = vivants(evenements).filter((e) => e.enfantId === enfantId);
+    return {
+      repas: dernier(siens, enfantId, estRepas),
+      couche: dernier(siens, enfantId, (e) => e.type === "couche"),
+      sommeilEnCours: dernier(siens, enfantId, (e) => e.type === "sommeil" && !e.fin),
+      temperature: dernier(siens, enfantId, (e) => e.type === "temperature"),
+      medicament: dernier(siens, enfantId, (e) => e.type === "medicament"),
+      soin: dernier(siens, enfantId, (e) => e.type === "soin"),
+      sommeil: dernier(siens, enfantId, (e) => e.type === "sommeil" && !!e.fin),
+      total24h: consommation(siens.filter((e) => debut(e) > t - JOUR && debut(e) <= t))
+    };
+  }
+
+  /* Jour local suivant ou précédent. Passe par le calendrier : un jour de changement d'heure dure 23 ou 25 h. */
+  function decalerJour(date, n) {
+    const d = new Date(date);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  }
+
+  /* Durée couverte par des sommeils entre deux instants. Des sommeils qui se chevauchent ne comptent qu'une fois. */
+  function dureeSommeil(evenements, de, a, maintenant) {
+    const plages = evenements.filter((e) => e.type === "sommeil" && !e.suivi.supprimeLe)
+      .map((e) => [Math.max(+de, debut(e)), Math.min(+a, e.fin ? Date.parse(e.fin) : +maintenant)])
+      .filter(([x, y]) => y > x).sort((x, y) => x[0] - y[0]);
+    let total = 0, fin = -Infinity;
+    for (const [x, y] of plages) {
+      if (y > fin) total += y - Math.max(x, fin);
+      fin = Math.max(fin, y);
+    }
+    return total;
+  }
+
+  /* Ce qu'un événement montre sous forme de logos. */
+  function logosDe(e) {
+    const d = e.details;
+    if (["sommeil", "temperature", "medicament", "soin"].includes(e.type)) return [e.type];
+    if (e.type === "loisir") return [d.activite];
+    if (e.type === "couche") return [d.urine && "pipi", d.selles && "caca", (d.posterieurRougeur > 0 || d.posterieurBoutons > 0) && "peau"].filter(Boolean);
+    return [e.type === "biberon" ? "biberon" : "tetee", d.rot === "oui" && "rot"].filter(Boolean);
+  }
+
+  /* Nombre de chaque chose pour un jour. Le sommeil est une durée, coupée à minuit. */
+  function bilanJour(evenements, jour, maintenant) {
+    const de = decalerJour(jour, 0), a = decalerJour(jour, 1);
+    const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
+    for (const k of ACTIVITES) r[k] = 0;
+    for (const e of evenements) {
+      if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
+      for (const l of logosDe(e)) r[l]++;
+      if (e.type === "couche") r.lange++;
+      if (e.type === "temperature") r.tempMax = Math.max(r.tempMax ?? 0, e.details.valeur);
+      if (e.type === "biberon") r.ml += e.details.mlBus;
+    }
+    return r;
+  }
+
+  /* Le rot se propose pendant 15 minutes après le repas. L'heure de fin n'étant pas demandée,
+     on prend l'enregistrement du repas, sauf s'il a été noté plus d'une heure après coup :
+     alors l'heure du repas, plus la durée de la tétée si elle est connue. */
+  const DELAI_ROT = 15 * 60000;
+  function peutNoterRot(repas, maintenant) {
+    if (repas.details.rot === "oui") return false;
+    const d = repas.details;
+    let fin = debut(repas) + (repas.type === "allaitement" ? (d.minGauche || 0) + (d.minDroite || 0) : 0) * 60000;
+    const cree = Date.parse(repas.suivi.creeLe);
+    if (cree > fin && cree - debut(repas) <= HEURE) fin = cree;
+    return +maintenant < fin + DELAI_ROT;
+  }
+
+  function duree(ms) {
+    const min = Math.max(0, Math.floor(ms / 60000));
+    if (min < 1) return "< 1 min";
+    if (min < 60) return min + " min";
+    const h = Math.floor(min / 60);
+    if (h < 48) return min % 60 ? h + " h " + deux(min % 60) : h + " h";
+    return Math.floor(h / 24) + " jours";
+  }
+
+  /* Étendue du biberon à l'écran, selon l'âge (corrigé si l'enfant est né avant terme).
+     Ce sont des tailles de biberon, pas des quantités conseillées.
+     L'échelle s'agrandit si la quantité notée la dépasse. */
+  const ECHELLES = [
+    { max: 120, pas: 5, trait: 20 },
+    { max: 240, pas: 10, trait: 40 },
+    { max: 330, pas: 10, trait: 60 },
+    { max: 500, pas: 10, trait: 100 }
+  ];
+  function echelleBiberon(enfant, maintenant, quantite) {
+    const depart = enfant.datePrevue && (!enfant.dateNaissance || enfant.datePrevue > enfant.dateNaissance) ? enfant.datePrevue : enfant.dateNaissance;
+    let i = 1;
+    if (depart) {
+      const jours = (+new Date(maintenant) - Date.parse(depart)) / JOUR;
+      i = jours < 30 ? 0 : jours < 183 ? 1 : 2;
+    }
+    while (i < ECHELLES.length - 1 && quantite > ECHELLES[i].max) i++;
+    return ECHELLES[i];
+  }
+
+  /* Ce que la saisie propose d'abord. Le réglage de l'enfant passe avant celui de la personne
+     qui utilise l'appareil,
+     puis vient le dernier repas noté. Ce ne sont que des propositions. */
+  function repasPropose(enfant, allaite, dernierRepas, dernierBiberon) {
+    let type = dernierRepas ? dernierRepas.type : "biberon";
+    if (enfant.allaite === false) type = "biberon";
+    else if (allaite === true) type = "allaitement";
+    else if (allaite === false) type = "biberon";
+    let lait = (dernierBiberon && dernierBiberon.details.lait) || "maternel";
+    if (enfant.allaite === true) lait = "maternel";
+    if (enfant.allaite === false) lait = "artificiel";
+    return { type, lait };
+  }
+
+  const entier = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  const dateValide = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v));
+  const jourValide = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v));
+
+  function erreurDose(d) {
+    if (d.dose !== null && !(typeof d.dose === "number" && d.dose > 0 && d.dose <= 10000)) return "La dose n'est pas valable. Laisse le champ vide si tu ne veux pas la noter.";
+    if (d.unite !== null && (typeof d.unite !== "string" || d.unite.length > 20)) return "L'unité n'est pas valable.";
+    if (d.dose !== null && !d.unite) return "Choisis l'unité de la dose.";
+    return null;
+  }
+
+  /* Renvoie un message en français si l'événement est refusé, sinon null. */
+  function erreurEvenement(e, maintenant) {
+    if (!TYPES.includes(e.type)) return "Type d'événement inconnu.";
+    if (!dateValide(e.debut)) return "Indique une date et une heure.";
+    if (maintenant && debut(e) > +maintenant + 60000) return "L'heure est dans le futur.";
+    if (e.fin !== null && !dateValide(e.fin)) return "L'heure de fin n'est pas valable.";
+    if (e.fin && Date.parse(e.fin) <= debut(e)) return "La fin doit être après le début.";
+    if (e.fin && maintenant && Date.parse(e.fin) > +maintenant + 60000) return "L'heure de fin est dans le futur.";
+    if (typeof e.note !== "string") return "La note n'est pas valable.";
+    const d = e.details;
+    if (!d || typeof d !== "object") return "Le détail est manquant.";
+    if (e.type === "biberon") {
+      if (!entier(d.mlProposes, 1, 500)) return "Indique la quantité préparée (1 à 500 ml).";
+      if (!entier(d.mlBus, 0, d.mlProposes)) return "Le reste doit être entre 0 et la quantité préparée.";
+    }
+    if (e.type === "allaitement") {
+      for (const m of [d.minGauche, d.minDroite]) {
+        if (m !== null && !entier(m, 0, 180)) return "La durée d'une tétée va de 0 à 180 minutes par côté.";
+      }
+    }
+    if (e.type === "temperature" && !(typeof d.valeur === "number" && d.valeur >= 30 && d.valeur <= 45)) return "Indique une température entre 30 et 45 °C.";
+    if ((e.type === "medicament" || e.type === "soin") && (typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60)) return "Indique le nom du soin ou du médicament.";
+    if (e.type === "medicament") {
+      const erreur = erreurDose(d);
+      if (erreur) return erreur;
+    }
+    if (e.type === "loisir") {
+      if (!ACTIVITES.includes(d.activite)) return "Choisis une activité.";
+      if (d.activite === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Indique le nom de l'activité.";
+      if (d.minutes !== null && !entier(d.minutes, 1, 720)) return "La durée va de 1 à 720 minutes. Laisse le champ vide si tu ne veux pas la noter.";
+    }
+    for (const n of [d.quantiteUrine, d.quantiteSelles, d.quantiteTetee]) {
+      if (n !== undefined && n !== null && !entier(n, 1, 5)) return "Le niveau de la jauge n'est pas valable.";
+    }
+    for (const n of [d.posterieurRougeur, d.posterieurBoutons]) {
+      if (n !== undefined && n !== null && !entier(n, 0, 5)) return "Le niveau de la jauge n'est pas valable.";
+    }
+    /* rot : absent ou null = non noté, ce qui n'est pas la même chose que « non ». */
+    if (![undefined, null, "oui", "non"].includes(d.rot)) return "Le rot n'est pas valable.";
+    if (e.type === "couche" && !d.urine && !d.selles) return "Choisis urine, selles ou les deux.";
+    return null;
+  }
+
+  /* Contrôle un fichier avant de l'accepter : il a pu être abîmé ou modifié. */
+  function erreurDocument(doc) {
+    const non = "Ce fichier n'est pas une sauvegarde valable de l'app.";
+    if (!doc || typeof doc !== "object" || !doc.espace || typeof doc.espace.id !== "string") return non;
+    if (doc.versionFormat > VERSION_FORMAT) return "Cette sauvegarde vient d'une version plus récente de l'app.";
+    if (doc.versionFormat !== VERSION_FORMAT) return non;
+    for (const c of COLLECTIONS) {
+      if (!Array.isArray(doc[c])) return non;
+      const vus = new Set();
+      for (const o of doc[c]) {
+        if (!o || typeof o.id !== "string" || vus.has(o.id)) return non;
+        vus.add(o.id);
+      }
+    }
+    if (!doc.personnes.length) return non;
+    const suiviOk = (s) => s && Number.isInteger(s.revision) && s.revision > 0 && dateValide(s.modifieLe) &&
+      (s.supprimeLe === null || dateValide(s.supprimeLe));
+    const ids = new Set(doc.enfants.map((e) => e.id));
+    for (const e of doc.enfants) {
+      if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
+          ![undefined, null, true, false].includes(e.allaite) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
+      for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
+    }
+    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
+    for (const p of doc.personnes) if (typeof p.nom !== "string" || !p.nom.trim() || ![null, true, false].includes(p.allaite) ||
+      ![undefined, null].includes(p.qualite) && (typeof p.qualite !== "string" || !p.qualite.trim() || p.qualite.length > 40) || !suiviOk(p.suivi)) return non;
+    for (const m of doc.soins) {
+      if (!["medicament", "soin"].includes(m.genre) || typeof m.nom !== "string" || !m.nom.trim() || m.nom.length > 60 || !(m.enfantId === null || ids.has(m.enfantId)) ||
+        (m.prevus !== undefined && (!Array.isArray(m.prevus) || m.prevus.some((p) => erreurPrevu(p) || !ids.has(p.enfantId)))) || !suiviOk(m.suivi)) return non;
+    }
+    for (const e of doc.evenements) {
+      if (!ids.has(e.enfantId) || !suiviOk(e.suivi) || erreurEvenement(e)) return non;
+    }
+    return null;
+  }
+
+  /* Comparaison qui ignore l'ordre des clés. */
+  function stable(v) {
+    if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
+    if (v && typeof v === "object") return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
+    return JSON.stringify(v);
+  }
+
+  /* Fusion d'une sauvegarde du même espace : la révision la plus haute gagne.
+     À révision égale et contenu différent, on garde la version locale et on le signale. */
+  function fusionner(local, recu) {
+    const doc = Object.assign({}, local);
+    const bilan = { ajoutes: 0, misAJour: 0, conflits: 0 };
+    const changements = [];
+    for (const c of COLLECTIONS) {
+      const parId = new Map(local[c].map((o) => [o.id, o]));
+      for (const o of recu[c]) {
+        const ici = parId.get(o.id);
+        if (!ici) {
+          parId.set(o.id, o); changements.push({ collection: c, objet: o });
+          if (c === "evenements" || c === "enfants") bilan.ajoutes++;
+        } else if (o.suivi) {
+          if (!ici.suivi || o.suivi.revision > ici.suivi.revision) {
+            parId.set(o.id, o); changements.push({ collection: c, objet: o }); bilan.misAJour++;
+          } else if (o.suivi.revision === ici.suivi.revision && stable(o) !== stable(ici)) bilan.conflits++;
+        }
+      }
+      doc[c] = Array.from(parId.values());
+    }
+    return { doc, changements, bilan };
+  }
+
+  /* Âge en semaines et jours, puis en mois. L'âge corrigé part de la date prévue. */
+  function age(jourDepart, maintenant) {
+    if (!jourDepart) return "";
+    const [a, m, j] = jourDepart.split("-").map(Number);
+    const n = new Date(maintenant);
+    const jours = Math.round((Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()) - Date.UTC(a, m - 1, j)) / JOUR);
+    if (jours < 0) return "";
+    if (jours < 14) return jours + (jours > 1 ? " jours" : " jour");
+    if (jours < 92) return Math.floor(jours / 7) + " semaines";
+    let mois = (n.getFullYear() - a) * 12 + n.getMonth() - (m - 1);
+    if (n.getDate() < j) mois--;
+    return mois + " mois";
+  }
+
+  return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
+    estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasPropose,
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran };
+});

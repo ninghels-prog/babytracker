@@ -1,0 +1,77 @@
+# BabyTracker Multi, version 0.12.0
+
+Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
+à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
+
+> **Prototype en développement.** L'app est loin d'être prête à diffuser. Elle peut contenir des
+> erreurs et changer sans prévenir. Elle n'a pas encore été essayée sur un vrai téléphone.
+
+*In English: an early prototype for logging the feeds, nappies, sleep and care of several babies at once.
+The app is in French, it is not ready for general use, and it gives no medical advice.*
+
+## À savoir avant d'essayer
+
+- **Ce n'est pas un avis médical.** L'app garde la trace de ce que tu notes. Elle ne propose ni dose ni
+  diagnostic, et ne vérifie pas les doses. En cas de doute, demande à un professionnel de santé.
+- **Tes données restent sur ton appareil.** L'app n'envoie rien sur Internet.
+- **Elles ne sont pas chiffrées,** ni sur l'appareil ni dans le fichier de sauvegarde. Le code de la partie
+  admin évite les erreurs, ce n'est pas une vraie sécurité.
+- **Les conseils sur les écrans** résument une page de l'UNICEF et une page de l'OMS, citées dans l'app.
+  Ces organisations ne sont pas liées à ce projet.
+
+## Essayer
+
+Adresse de test : https://ninghels-prog.github.io/babytracker/
+
+- **iPhone :** ouvre l'adresse dans Safari, touche Partager, puis « Sur l'écran d'accueil ».
+- **Android :** ouvre l'adresse dans Chrome, touche le menu ⋮, puis « Installer l'application » ou « Ajouter à l'écran d'accueil ».
+- **Ordinateur :** l'adresse suffit. Le fichier `babytracker-essai.html` permet aussi d'essayer sans Internet.
+
+Utilise des prénoms et des données inventés. Tes saisies restent sur ton appareil.
+
+## Contact
+
+Un retour ou une idée ? Écris à : ninghels, puis arobase, puis gmail, point, com.
+N'envoie ni sauvegarde ni information de santé sur un enfant.
+
+## Licence
+
+Aucune licence n'est accordée pour l'instant : tous droits réservés.
+
+## Pour les personnes qui développent
+
+L'app est faite de fichiers simples, sans programme à installer ni étape de fabrication.
+
+| Fichier | Rôle |
+|---|---|
+| `index.html`, `style.css` | La page et son apparence |
+| `js/regles.js` | Les calculs et les contrôles (quantité bue, total sur 24 h, fusion) |
+| `js/stockage.js` | La couche d'abstraction des données : le seul fichier à remplacer pour passer au cloud |
+| `js/app.js` | Les écrans |
+| `js/ambiance.js` | Les fonds d'écran dessinés, et le mode clair ou sombre |
+| `js/verrou.js` | Le code facultatif de la partie admin. Il évite les erreurs, ce n'est pas une vraie sécurité |
+| `babytracker-essai.html` | L'app entière en un seul fichier, créée par `outils/faire-essai.mjs` |
+| `sw.js` | Permet d'ouvrir l'app sans réseau |
+| `manifest.webmanifest`, `icons/` | Permettent de l'installer sur l'écran d'accueil |
+
+- Tester les règles : `node --test`
+- Créer la version d'essai en un seul fichier : `node outils/faire-essai.mjs essai.html`
+- À chaque publication, changer `VERSION` dans `sw.js`, sinon les téléphones gardent l'ancienne version.
+
+Écarts avec le modèle conceptuel : les enfants ont aussi un bloc `suivi`, pour que la
+fusion fonctionne sur leurs fiches, et `details` contient `regurgite` pour les repas.
+Champs facultatifs depuis 0.2.0 : `quantiteUrine`, `quantiteSelles` et `quantiteTetee` (1 à 5), `lieu`, `endormissement`
+et `reveil` pour le sommeil, et la période `endormi`. Les enfants ont un champ `ordre` pour l'affichage. Depuis 0.3.0 : `rot` pour les repas
+(`oui`, `non`, ou vide si non noté).
+Depuis 0.4.0 : `allaite` sur la fiche d'un enfant (vrai, faux ou vide), `posterieurRougeur` et
+`posterieurBoutons` (0 à 5) pour les couches.  Depuis 0.5.0 : `suivi.creeLe`, la date d'enregistrement.
+Depuis 0.6.0 (`versionFormat` 2) : types `temperature`, `medicament` et `soin`, collection `soins`
+(`genre`, `nom`, `enfantId` vide si pour tous), et `allaite` sur les personnes responsables.
+Depuis 0.8.0, un soin de la liste peut avoir `prevus` : une entrée par enfant (`enfantId`, `fois`, `dose`, `unite`).
+Depuis 0.10.0, une personne responsable peut avoir `qualite`, un mot libre sans effet sur le fonctionnement ni sur les droits.
+Depuis 0.11.0, `acces.role` vaut `admin` ou `edition` (`lecture` est prévu pour le niveau 3), avec un bloc `suivi`.
+Depuis 0.12.0 : type `loisir` (`activite`, `nom` si « autre », `minutes`). Le texte sur les écrans vient de deux pages de l'UNICEF et de l'OMS, citées dans `js/app.js` avec leur date de lecture.
+La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
+Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
+
+Limites : la sauvegarde n'est pas chiffrée. Rien ne limite le nombre d'enfants ou d'installations.
