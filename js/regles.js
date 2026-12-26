@@ -115,6 +115,15 @@
     return ans < 2 ? 0 : ans < 5 ? 2 : 5;
   }
 
+  /* Un repas mixte (tétée et complément, ou deux biberons) est fait de plusieurs événements
+     qui partagent « repasId », rangés par « rangRepas ». Chacun garde ainsi sa quantité et son lait. */
+  function repasEntier(evenements, repas) {
+    if (!repas.repasId) return [repas];
+    return vivants(evenements).filter((e) => e.enfantId === repas.enfantId && e.repasId === repas.repasId && estRepas(e))
+      .sort((a, b) => (a.rangRepas || 0) - (b.rangRepas || 0) || (a.id < b.id ? -1 : 1));
+  }
+  const rotProposable = (parties, maintenant) => parties.every((e) => e.details.rot !== "oui") && parties.some((e) => peutNoterRot(e, maintenant));
+
   const derniereFois = (evenements, enfantId, genre, nom) => dernier(evenements, enfantId, (e) => e.type === genre && cleNom(e.details.nom) === cleNom(nom));
 
   function suiviNeuf(meta, maintenant) {
@@ -299,6 +308,7 @@
     if (e.fin && Date.parse(e.fin) <= debut(e)) return "La fin doit être après le début.";
     if (e.fin && maintenant && Date.parse(e.fin) > +maintenant + 60000) return "L'heure de fin est dans le futur.";
     if (typeof e.note !== "string") return "La note n'est pas valable.";
+    if (e.repasId !== undefined && (typeof e.repasId !== "string" || !Number.isInteger(e.rangRepas) || !estRepas(e))) return "Le lien entre les parties du repas n'est pas valable.";
     const d = e.details;
     if (!d || typeof d !== "object") return "Le détail est manquant.";
     if (e.type === "biberon") {
@@ -416,5 +426,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable };
 });

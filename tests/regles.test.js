@@ -301,3 +301,17 @@ test("conseils sur les écrans : tranche d'âge", () => {
   const N = new Date(2026, 11, 26, 12);
   for (const [d, t] of [["2026-11-01", 0], ["2024-12-27", 0], ["2024-12-26", 2], ["2021-12-27", 2], ["2021-12-26", 5], [null, null]]) assert.equal(R.trancheEcran(d, N), t, d);
 });
+
+test("repas mixte : parties réunies, total additionné, un seul rot", () => {
+  const N = new Date(2026, 11, 26, 12), q = { debut: R.versIso(new Date(+N - 5 * 60000)), repasId: "rep_1" };
+  const l = [Object.assign(bib("b", "lea", 0, 60, 60), q, { rangRepas: 2 }), Object.assign(tetee("t", "lea", 0), q, { rangRepas: 0 }), Object.assign(bib("c", "lea", 0, 40, 30), q, { rangRepas: 1 }), Object.assign(bib("x", "tom", 0, 90, 90), q), bib("y", "lea", 5, 80, 80)];
+  assert.deepEqual(R.repasEntier(l, l[0]).map((e) => e.id), ["t", "c", "b"]);
+  assert.deepEqual(R.repasEntier(l, l[4]).map((e) => e.id), ["y"]);
+  const t = R.consommation(R.repasEntier(l, l[0]));
+  assert.equal(t.ml, 90); assert.equal(t.tetees, 1); assert.equal(t.biberons, 2);
+  assert.equal(R.erreurEvenement(l[0]), null);
+  assert.ok(R.erreurEvenement(Object.assign({}, l[0], { repasId: 3 })));
+  assert.equal(R.rotProposable([l[0], l[1]], N), true);
+  l[0].details.rot = "oui";
+  assert.equal(R.rotProposable([l[0], l[1]], N), false);
+});

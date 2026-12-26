@@ -328,3 +328,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .etapes { margin: 0; padding-left: 1.3em; display: grid; gap: 12px; } .etapes .logo { vertical-align: middle; margin-left: 8px; }
 .duree > .pas { order: 1; }
 .reperes { display: flex; justify-content: space-between; font-size: .78rem; color: var(--doux); padding: 0 8px; margin: -8px 0 6px; }
+.partie { border: 1px solid var(--trait); border-radius: 16px; padding: 10px; }
+.partie > .pile, .partie { min-width: 0; }
+.partie:disabled { opacity: .45; background: var(--fond); }
+.partie:disabled * { cursor: not-allowed; }
+.second-biberon { border-top: 1px solid var(--trait); padding-top: 12px; }
+.allaite { width: 100%; } .allaite .adulte { fill: var(--c); opacity: .35; } .allaite .enfant-porte { fill: var(--c); }
+.allaite .bras { fill: none; stroke: var(--carte); stroke-width: 4; stroke-linecap: round; }
