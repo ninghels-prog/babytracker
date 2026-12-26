@@ -625,10 +625,10 @@
   };
 
   /* Une saisie pour un ou plusieurs enfants, ou la correction d'un événement existant. */
-  function ouvrirSaisie(genre, existant, deplie, prerempli) {
+  function ouvrirSaisie(genre, existant, deplie, prerempli, pour) {
     const s = SAISIES[genre];
     const ouvertA = new Date();
-    const enfants = existant ? [enfantDe(existant.enfantId)] : prerempli ? [prerempli.enfant] : actifs();
+    const enfants = existant ? [enfantDe(existant.enfantId)] : prerempli ? [prerempli.enfant] : pour ? [pour] : actifs();
     const seul = enfants.length === 1;
     const quand = el("input", { type: "datetime-local", value: pourChamp(existant ? existant.debut : ouvertA), max: pourChamp(ouvertA) });
     const fin = el("input", { type: "datetime-local", value: existant && existant.fin ? pourChamp(existant.fin) : "", max: pourChamp(ouvertA) });
@@ -1783,8 +1783,9 @@
     ecran.replaceChildren(...(ecrans[vue] || (accueil ? ecranAccueil : ecranBienvenue))());
     document.body.classList.toggle("plein", vue === "historique" && mode !== "liste");
     dessinerVue();
-    barre.hidden = !accueil;
-    const choisis = selection().map((e) => e.prenom);
+    /* Les mêmes boutons sur la fiche : là, ils ne notent que pour cet enfant, sans toucher à la sélection de l'accueil. */
+    barre.hidden = !accueil && vue !== "fiche";
+    const choisis = (vue === "fiche" ? [enfantDe(fiche)] : selection()).map((e) => e.prenom);
     pourQui.hidden = actifs().length < 2;
     pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Personne n'est sélectionné : touche un prénom, ou choisis dans le menu.";
   }
@@ -1805,10 +1806,18 @@
     return true;
   }
 
+  function saisirDepuisBarre(genre) {
+    if (vue !== "fiche") return ouvrirSaisie(genre);
+    const enfant = enfantDe(fiche);
+    /* S'il dort déjà, « Sommeil » ouvre ce sommeil pour noter le réveil. */
+    const enCours = genre === "sommeil" && R.resumeEnfant(doc.evenements, enfant.id, new Date()).sommeilEnCours;
+    return enCours ? ouvrirSaisie("sommeil", enCours, true) : ouvrirSaisie(genre, null, false, null, enfant);
+  }
+
   async function demarrer() {
     /* Le même logo que dans l'historique et la frise, avec un mot court. Le nom complet reste lu à voix haute. */
     barre.append(pourQui, el("div", { className: "rang" }, [["repas", "Repas"], ["couche", "Couche"], ["sommeil", "Sommeil"], ["temperature", "Temp.", "Température"], ["soin", "Soin", "Soin, médicament"], ["loisir", "Loisir"]]
-      .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "aria-label": "+ " + (nom || mot), onclick: () => ouvrirSaisie(genre) },
+      .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "aria-label": "+ " + (nom || mot), onclick: () => saisirDepuisBarre(genre) },
         el("span", { className: "logos" }, LOGOS_GENRE[genre].map((c) => logo(c, LOGOS_GENRE[genre].length > 1 ? 21 : 27))), el("span", {}, mot)))));
     try {
       if (!(await recharger())) {
