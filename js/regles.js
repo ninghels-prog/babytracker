@@ -255,8 +255,8 @@
   }
 
   /* Nombre de chaque chose pour un jour. Le sommeil est une durée, coupée à minuit. */
-  function bilanJour(evenements, jour, maintenant) {
-    const de = decalerJour(jour, 0), a = decalerJour(jour, 1);
+  const bilanJour = (evenements, jour, maintenant) => bilanEntre(evenements, decalerJour(jour, 0), decalerJour(jour, 1), maintenant);
+  function bilanEntre(evenements, de, a, maintenant) {
     const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
     r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
     for (const k of ACTIVITES) r[k] = 0;
@@ -518,5 +518,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, bilanEntre, totalTetee, plusRecent };
 });

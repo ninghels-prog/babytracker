@@ -132,8 +132,8 @@ button.qui:not(.lien) { border: 0; background: none; padding: 0; text-align: lef
 .actions .rang { display: flex; gap: 8px; justify-content: center; }
 .pour { text-align: center; font-weight: 600; font-size: .92rem; overflow-wrap: anywhere; }
 .actions .rang { gap: 5px; }
-.saisie { flex: 1 1 0; min-width: 0; max-width: 120px; min-height: 60px; padding: 5px 0; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: clamp(.66rem, 3.1vw, .9rem); font-weight: 500; line-height: 1.1; }
-.saisie .logos { display: flex; align-items: center; justify-content: center; gap: 1px; height: 28px; }
+.saisie { flex: 1 1 0; min-width: 0; max-width: 130px; min-height: 66px; padding: 5px 0; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: clamp(.72rem, 3.5vw, .95rem); font-weight: 500; line-height: 1.1; }
+.saisie .logos { display: flex; align-items: center; justify-content: center; gap: 1px; height: 31px; }
 #feuille-titre .logo { vertical-align: -5px; margin-right: 6px; }
 .annonce {
   position: fixed; z-index: 5; left: 14px; right: 14px; bottom: calc(170px + env(safe-area-inset-bottom));
@@ -367,5 +367,15 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .repas .grand { white-space: nowrap; } .enfant { grid-template-columns: minmax(0, 1fr); } .resume p { overflow: hidden; text-overflow: ellipsis; }
 .compte { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; font-size: .8rem; }
 .n3 .repas .grand { font-size: 1.08rem; } .n3 .repas .doux { -webkit-line-clamp: 1; } .n3 .remarque .logo { display: none; } .n3 .remarque { font-size: .76rem; }
-@media (max-width: 359px) { .n3 .badge, .n3 .resume .logo { display: none; } .n3 .repas .grand { font-size: 1rem; } .n3 .repas > p:first-child { gap: 3px; } .saisie { font-size: .62rem; letter-spacing: -.02em; } .actions .rang { gap: 4px; } }
+@media (max-width: 359px) { .n3 .badge, .n3 .resume .logo { display: none; } .n3 .repas .grand { font-size: 1rem; } .n3 .repas > p:first-child { gap: 3px; } .saisie { font-size: .74rem; letter-spacing: -.02em; } .actions .rang { gap: 4px; } }
 .ligne-courte.entier { padding-block: 6px; } .ligne-courte.entier > span { white-space: normal; } .enfant .repas .doux.entier { display: block; }
+.explique { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0; } .explique + .explique { border-top: 1px solid var(--trait); }
+.explique .dessin { display: flex; align-items: center; justify-content: center; gap: 2px; } .explique p > * { display: block; }
+.explique .dodo, .explique .marque { position: static; } .explique .dodo { width: 14px; height: 40px; display: flex; justify-content: center; padding-top: 3px; border-radius: 4px; background: color-mix(in srgb, var(--violet) 32%, transparent); } .explique .remarque { --c: var(--accent); }
+.explique .trait-maintenant { width: 44px; border-top: 2px solid var(--alerte); } .sur-bouton .logo { vertical-align: -4px; margin-right: 4px; }
+.lien.aide span { display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid currentColor; border-radius: 50%; line-height: 1; } .entete .lien.aide { flex: none; width: 44px; display: grid; place-items: center; padding: 0; }
+.navigation .filtre .logo { flex: none; } .navigation .partiel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } .a-droite { justify-content: flex-end; }
+@media (max-width: 429px) { .entete:has(.aide) { flex-wrap: nowrap; gap: 0; } .entete:has(.aide) h1 { font-size: 1.15rem; } .entete:has(.aide) div { gap: 0; } .entete:has(.aide) .lien:not(.aide) { padding-inline: 6px; font-size: .95rem; } }
+@media (max-width: 359px) { .entete:has(.aide) h1 { font-size: 1.05rem; } .entete:has(.aide) .lien:not(.aide) { padding-inline: 4px; font-size: .84rem; } }
+.heures .items { margin-bottom: 8px; } .autre-jour { font-size: .82rem; font-weight: 700; color: var(--doux); padding-top: 8px; }
+.types-repas.trois { grid-template-columns: repeat(3, minmax(0, 1fr)); } .types-repas.trois .puce-logo { font-size: clamp(.8rem, 3.5vw, 1rem); }

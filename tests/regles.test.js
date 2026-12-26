@@ -397,3 +397,10 @@ test("dernier : pour la même minute, le dernier noté, quel que soit l'ordre de
   b.suivi = Object.assign({}, b.suivi, { creeLe: "2026-01-01T10:00:40+01:00" });
   for (const l of [[a, b], [b, a]]) assert.equal(R.dernier(l, "lea", R.estRepas).id, "b");
 });
+
+test("bilan sur les dernières heures : passe minuit et coupe le sommeil au bord", () => {
+  const H = 3600000, l = [bib("a", "lea", 1, 90, 90), bib("b", "lea", 7, 60, 60), evt("s", "lea", "sommeil", 8, { periode: "sieste" }, { fin: R.versIso(+T - 5 * H) })];
+  const b = (h) => R.bilanEntre(l, +T - h * H, +T + 1, T);
+  assert.deepEqual([b(6).ml, b(6).biberon, b(6).sommeil], [90, 1, H]);
+  assert.deepEqual([b(24).ml, b(24).biberon, b(24).sommeil], [150, 2, 3 * H]);
+});
