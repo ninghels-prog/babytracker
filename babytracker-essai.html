@@ -862,6 +862,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       }
     }
     if (!doc.personnes.length) return non;
+    const t = doc.espace.supprimes;
+    if (t !== undefined && (!Array.isArray(t) || t.some((x) => !x || typeof x.enfantId !== "string" || !dateValide(x.le)))) return non;
     const suiviOk = (s) => s && Number.isInteger(s.revision) && s.revision > 0 && dateValide(s.modifieLe) &&
       (s.supprimeLe === null || dateValide(s.supprimeLe));
     const ids = new Set(doc.enfants.map((e) => e.id));
@@ -893,6 +895,46 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   /* Fusion d'une sauvegarde du même espace : la révision la plus haute gagne.
      À révision égale et contenu différent, on garde la version locale et on le signale. */
+  /* Le document sans un enfant : ni sa fiche, ni ses saisies, ni ce qui n'était prévu que pour lui.
+     Un soin partagé reste pour les autres ; « ajuster » reçoit sa fiche déjà nettoyée. */
+  function sansEnfant(doc, enfantId, ajuster) {
+    return Object.assign({}, doc, {
+      enfants: doc.enfants.filter((e) => e.id !== enfantId),
+      evenements: doc.evenements.filter((e) => e.enfantId !== enfantId),
+      soins: doc.soins.filter((s) => s.enfantId !== enfantId).map((s) => {
+        if (!(s.prevus || []).some((p) => p.enfantId === enfantId)) return s;
+        const prevus = s.prevus.filter((p) => p.enfantId !== enfantId);
+        return ajuster ? ajuster(s, prevus) : Object.assign({}, s, { prevus });
+      })
+    });
+  }
+  const traces = (doc) => doc.espace.supprimes || [];
+  const avecTraces = (doc, supprimes) => Object.assign({}, doc, { espace: Object.assign({}, doc.espace, { supprimes }) });
+
+  /* Suppression définitive. Il ne reste qu'un identifiant tiré au hasard et une date, sans prénom ni donnée de santé :
+     ils servent à demander avant qu'une ancienne sauvegarde ne fasse revenir l'enfant. */
+  function supprimerEnfant(doc, enfantId, meta, maintenant) {
+    return avecTraces(sansEnfant(doc, enfantId, (s, prevus) => reviser(s, { prevus }, meta, maintenant)),
+      [...traces(doc).filter((t) => t.enfantId !== enfantId), { enfantId, le: versIso(maintenant) }]);
+  }
+
+  /* Enfants supprimés ici et encore présents dans la sauvegarde reçue. */
+  const supprimesDans = (doc, recu) => traces(doc).map((t) => ({ enfant: recu.enfants.find((e) => e.id === t.enfantId), le: t.le })).filter((x) => x.enfant);
+
+  /* Fusion d'une sauvegarde qui contient des enfants supprimés : seuls ceux de « reviennent » sont repris. */
+  function fusionnerSans(doc, recu, reviennent, meta, maintenant) {
+    let filtre = recu;
+    for (const { enfant } of supprimesDans(doc, recu)) if (!reviennent.includes(enfant.id)) filtre = sansEnfant(filtre, enfant.id);
+    const r = fusionner(doc, filtre);
+    /* Les soins partagés ont pu changer depuis : on n'y rajoute que ce qui était prévu pour ces enfants. */
+    const soins = r.doc.soins.map((s) => {
+      const autre = filtre.soins.find((x) => x.id === s.id);
+      const manque = autre ? (autre.prevus || []).filter((p) => reviennent.includes(p.enfantId) && !(s.prevus || []).some((q) => q.enfantId === p.enfantId)) : [];
+      return manque.length ? reviser(s, { prevus: [...(s.prevus || []), ...manque] }, meta, maintenant) : s;
+    });
+    return { doc: avecTraces(Object.assign({}, r.doc, { soins }), traces(doc).filter((t) => !reviennent.includes(t.enfantId))), bilan: r.bilan };
+  }
+
   function fusionner(local, recu) {
     const doc = Object.assign({}, local);
     const bilan = { ajoutes: 0, misAJour: 0, conflits: 0 };
@@ -931,7 +973,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans };
 });
 </script>
 <script>
@@ -981,7 +1023,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.18.0";
+  const VERSION = "0.19.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -1277,7 +1319,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         el("div", { className: "rang" },
           bouton("Fermer", () => feuille.close()),
           o.supprimer && bouton(o.texteSupprimer || "Supprimer", () => essayer(async () => { await o.supprimer(); feuille.close(); }), "danger"),
-          el("button", { type: "submit", className: "bouton principal" }, o.action || "Enregistrer"))));
+          el("button", { type: "submit", className: "bouton " + (o.classe || "principal") }, o.action || "Enregistrer"))));
     feuille.replaceChildren(form);
     if (!feuille.open) feuille.showModal();
     feuille.scrollTop = 0;
@@ -2485,7 +2527,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
         await appliquer([{ collection: "enfants", objet: reviser(doc.enfants.find((e) => e.id === enfant.id), { statut: enfant.statut === "actif" ? "archive" : "actif" }) }]);
         feuille.close();
-      }))),
+      })),
+      enfant && el("p", { className: "doux" }, enfant.statut === "actif" ? "Archiver retire l'enfant de l'accueil et des nouvelles saisies, sans rien effacer. Son historique reste visible, et tu peux le réactiver ici à tout moment."
+        : "Cet enfant est archivé : son historique reste visible. Réactiver le remet sur l'accueil."),
+      enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
       const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
       if (!champs.prenom) throw new Error("Indique un prénom.");
@@ -2494,6 +2539,30 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       await appliquer([{ collection: "enfants", objet }]);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     });
+  }
+
+  /* Suppression définitive : on annonce ce qui part, on propose une sauvegarde, et il faut taper le prénom. */
+  function ouvrirSuppression(enfant) {
+    const combien = siens(enfant).length;
+    const prenom = el("input", { type: "text", autocomplete: "off", maxLength: 60 });
+    const fait = el("p", { role: "status", hidden: true }, "✓ Sauvegarde faite.");
+    const simple = (t) => t.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr").normalize("NFC");
+    ouvrir("Supprimer " + enfant.prenom, el("div", { className: "pile" },
+      el("p", {}, el("strong", {}, "Cette action ne peut pas être annulée. "), (combien > 1 ? "Ses " + combien + " saisies seront effacées" : combien ? "Sa seule saisie sera effacée" : "Aucune saisie n'est notée. Sa fiche sera effacée") + ", avec ses soins prévus et ses habitudes."),
+      el("p", { className: "doux" }, "Les autres enfants ne changent pas." + (enfant.statut === "actif" ? " Pour le retirer seulement de l'accueil, ferme cette page et choisis « Archiver »." : "")),
+      bouton("Faire d'abord une sauvegarde", async () => { const avant = meta.derniereSauvegarde; await exporter(); fait.hidden = meta.derniereSauvegarde === avant; }), fait,
+      el("p", { className: "doux" }, "Les fichiers de sauvegarde contiennent encore cet enfant. L'app ne peut pas les effacer : c'est à toi de les garder ou de les supprimer."),
+      champ("Pour confirmer, tape le prénom : " + enfant.prenom, prenom)), async () => {
+      if (simple(prenom.value) !== simple(enfant.prenom)) throw new Error("Le prénom ne correspond pas. Rien n'a été effacé.");
+      /* On repart de ce qui est enregistré, au cas où l'app serait ouverte ailleurs sur cet appareil. */
+      await recharger();
+      const neuf = R.supprimerEnfant(doc, enfant.id, meta, new Date());
+      await stockage.remplacer(neuf, meta);
+      doc = neuf;
+      ecartes.delete(enfant.id);
+      afficher();
+      annoncer(enfant.prenom + " : toutes les données sont effacées de l'app.");
+    }, { action: "Supprimer", classe: "danger" });
   }
 
   function ouvrirSoin(m) {
@@ -2855,6 +2924,22 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     });
   }
 
+  const texteBilan = (b) => b.ajoutes + " ajout(s), " + b.misAJour + " mise(s) à jour." + (b.conflits ? " " + b.conflits + " différence(s) : la version de cet appareil est gardée." : "");
+
+  /* La sauvegarde contient un enfant supprimé depuis : il ne revient que si on le demande. */
+  function ouvrirRetour(recu) {
+    const choixRetour = R.supprimesDans(doc, recu).map(({ enfant, le }) => ({ id: enfant.id, c: coche("Faire revenir " + enfant.prenom + " (suppression du " + jourCourt(le) + ")", false) }));
+    ouvrir("Restaurer la sauvegarde", el("div", { className: "pile" },
+      el("p", {}, "Cette sauvegarde contient encore un ou plusieurs enfants que tu as supprimés. Sans rien cocher, le reste est restauré sans eux."),
+      choixRetour.map((x) => x.c.noeud)), async () => {
+      const r = R.fusionnerSans(doc, recu, choixRetour.filter((x) => x.c.lire()).map((x) => x.id), meta, new Date());
+      await stockage.remplacer(r.doc, meta);
+      doc = r.doc;
+      afficher();
+      annoncer(texteBilan(r.bilan));
+    }, { action: "Restaurer" });
+  }
+
   function importer() {
     const entree = el("input", { type: "file", accept: ".json,application/json", hidden: true });
     entree.addEventListener("cancel", () => entree.remove());
@@ -2867,10 +2952,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       const erreur = R.erreurDocument(recu);
       if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
 
+      if (recu.espace.id === doc.espace.id && R.supprimesDans(doc, recu).length) return ouvrirRetour(recu);
       if (recu.espace.id === doc.espace.id) {
         const { changements, bilan } = R.fusionner(doc, recu);
         await appliquer(changements);
-        annoncer(bilan.ajoutes + " ajout(s), " + bilan.misAJour + " mise(s) à jour." + (bilan.conflits ? " " + bilan.conflits + " différence(s) : la version de cet appareil est gardée." : ""));
+        annoncer(texteBilan(bilan));
         return;
       }
       if (doc.enfants.length && !confirm("Cette sauvegarde vient d'un autre appareil. Elle va REMPLACER définitivement toutes les données présentes ici. Continuer ?")) return;

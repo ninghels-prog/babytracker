@@ -356,3 +356,27 @@ test("habitudes : la remarque attend, puis s'efface", () => {
   assert.deepEqual(R.attentes([ev("sommeil", 90, 20)], { id: "lea" }, N), []);
   for (const h of [null, { apres: "repas", prevoir: "repas" }, { apres: "x", prevoir: "repas" }]) assert.equal(R.habitudeValide(h), false);
 });
+
+test("supprimer un enfant : tout le sien part, rien des autres", () => {
+  const { doc, meta } = R.documentVide(T), su = () => R.suiviNeuf(meta, T);
+  const enf = (id, prenom) => ({ id, fratrieId: null, statut: "actif", ordre: 1, prenom, couleur: "bleu", allaite: null, dateNaissance: null, datePrevue: null, suivi: su() });
+  const ev = (id, enfantId) => Object.assign(bib(id, enfantId, 1, 90, 90), { saisieGroupeeId: "grp_1", suivi: su() });
+  const prevu = (enfantId) => ({ enfantId, fois: 1, dose: null, unite: null });
+  Object.assign(doc, { enfants: [enf("lea", "Léa"), enf("tom", "Tom")], evenements: [ev("a", "lea"), ev("b", "tom"), ev("c", "lea")],
+    soins: [{ id: "s1", genre: "soin", nom: "Bandage", enfantId: "lea", suivi: su() }, { id: "s2", genre: "soin", nom: "Bain", enfantId: null, prevus: [prevu("lea"), prevu("tom")], suivi: su() }] });
+  assert.equal(R.erreurDocument(doc), null);
+  const avant = JSON.stringify(doc), sauvegarde = JSON.parse(avant);
+  const apres = R.supprimerEnfant(doc, "lea", meta, T);
+  assert.equal(JSON.stringify(doc), avant, "l'original n'est pas modifié");
+  assert.equal(R.erreurDocument(apres), null);
+  assert.deepEqual([apres.enfants.map((e) => e.id), apres.evenements, apres.soins.map((s) => s.id), apres.soins[0].prevus], [["tom"], [doc.evenements[1]], ["s2"], [prevu("tom")]]);
+  assert.ok(!/Léa|Bandage/.test(JSON.stringify(apres)));
+  assert.deepEqual(Object.keys(apres.espace.supprimes[0]), ["enfantId", "le"]);
+
+  assert.deepEqual(R.supprimesDans(apres, sauvegarde).map((x) => x.enfant.prenom), ["Léa"]);
+  const sans = R.fusionnerSans(apres, sauvegarde, [], meta, T);
+  assert.deepEqual([sans.doc.enfants.length, sans.doc.evenements.length, sans.doc.soins.length, sans.bilan.ajoutes, sans.doc.espace.supprimes.length], [1, 1, 1, 0, 1]);
+  const avec = R.fusionnerSans(apres, sauvegarde, ["lea"], meta, T).doc;
+  assert.deepEqual([avec.enfants.length, avec.evenements.length, avec.soins.length, avec.soins.find((s) => s.id === "s2").prevus.length, avec.espace.supprimes.length], [2, 3, 2, 2, 0]);
+  assert.equal(R.erreurDocument(avec), null);
+});

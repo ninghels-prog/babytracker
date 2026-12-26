@@ -108,7 +108,7 @@
         el("div", { className: "rang" },
           bouton("Fermer", () => feuille.close()),
           o.supprimer && bouton(o.texteSupprimer || "Supprimer", () => essayer(async () => { await o.supprimer(); feuille.close(); }), "danger"),
-          el("button", { type: "submit", className: "bouton principal" }, o.action || "Enregistrer"))));
+          el("button", { type: "submit", className: "bouton " + (o.classe || "principal") }, o.action || "Enregistrer"))));
     feuille.replaceChildren(form);
     if (!feuille.open) feuille.showModal();
     feuille.scrollTop = 0;
@@ -1316,7 +1316,10 @@
       enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
         await appliquer([{ collection: "enfants", objet: reviser(doc.enfants.find((e) => e.id === enfant.id), { statut: enfant.statut === "actif" ? "archive" : "actif" }) }]);
         feuille.close();
-      }))),
+      })),
+      enfant && el("p", { className: "doux" }, enfant.statut === "actif" ? "Archiver retire l'enfant de l'accueil et des nouvelles saisies, sans rien effacer. Son historique reste visible, et tu peux le réactiver ici à tout moment."
+        : "Cet enfant est archivé : son historique reste visible. Réactiver le remet sur l'accueil."),
+      enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
       const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
       if (!champs.prenom) throw new Error("Indique un prénom.");
@@ -1325,6 +1328,30 @@
       await appliquer([{ collection: "enfants", objet }]);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     });
+  }
+
+  /* Suppression définitive : on annonce ce qui part, on propose une sauvegarde, et il faut taper le prénom. */
+  function ouvrirSuppression(enfant) {
+    const combien = siens(enfant).length;
+    const prenom = el("input", { type: "text", autocomplete: "off", maxLength: 60 });
+    const fait = el("p", { role: "status", hidden: true }, "✓ Sauvegarde faite.");
+    const simple = (t) => t.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr").normalize("NFC");
+    ouvrir("Supprimer " + enfant.prenom, el("div", { className: "pile" },
+      el("p", {}, el("strong", {}, "Cette action ne peut pas être annulée. "), (combien > 1 ? "Ses " + combien + " saisies seront effacées" : combien ? "Sa seule saisie sera effacée" : "Aucune saisie n'est notée. Sa fiche sera effacée") + ", avec ses soins prévus et ses habitudes."),
+      el("p", { className: "doux" }, "Les autres enfants ne changent pas." + (enfant.statut === "actif" ? " Pour le retirer seulement de l'accueil, ferme cette page et choisis « Archiver »." : "")),
+      bouton("Faire d'abord une sauvegarde", async () => { const avant = meta.derniereSauvegarde; await exporter(); fait.hidden = meta.derniereSauvegarde === avant; }), fait,
+      el("p", { className: "doux" }, "Les fichiers de sauvegarde contiennent encore cet enfant. L'app ne peut pas les effacer : c'est à toi de les garder ou de les supprimer."),
+      champ("Pour confirmer, tape le prénom : " + enfant.prenom, prenom)), async () => {
+      if (simple(prenom.value) !== simple(enfant.prenom)) throw new Error("Le prénom ne correspond pas. Rien n'a été effacé.");
+      /* On repart de ce qui est enregistré, au cas où l'app serait ouverte ailleurs sur cet appareil. */
+      await recharger();
+      const neuf = R.supprimerEnfant(doc, enfant.id, meta, new Date());
+      await stockage.remplacer(neuf, meta);
+      doc = neuf;
+      ecartes.delete(enfant.id);
+      afficher();
+      annoncer(enfant.prenom + " : toutes les données sont effacées de l'app.");
+    }, { action: "Supprimer", classe: "danger" });
   }
 
   function ouvrirSoin(m) {
@@ -1686,6 +1713,22 @@
     });
   }
 
+  const texteBilan = (b) => b.ajoutes + " ajout(s), " + b.misAJour + " mise(s) à jour." + (b.conflits ? " " + b.conflits + " différence(s) : la version de cet appareil est gardée." : "");
+
+  /* La sauvegarde contient un enfant supprimé depuis : il ne revient que si on le demande. */
+  function ouvrirRetour(recu) {
+    const choixRetour = R.supprimesDans(doc, recu).map(({ enfant, le }) => ({ id: enfant.id, c: coche("Faire revenir " + enfant.prenom + " (suppression du " + jourCourt(le) + ")", false) }));
+    ouvrir("Restaurer la sauvegarde", el("div", { className: "pile" },
+      el("p", {}, "Cette sauvegarde contient encore un ou plusieurs enfants que tu as supprimés. Sans rien cocher, le reste est restauré sans eux."),
+      choixRetour.map((x) => x.c.noeud)), async () => {
+      const r = R.fusionnerSans(doc, recu, choixRetour.filter((x) => x.c.lire()).map((x) => x.id), meta, new Date());
+      await stockage.remplacer(r.doc, meta);
+      doc = r.doc;
+      afficher();
+      annoncer(texteBilan(r.bilan));
+    }, { action: "Restaurer" });
+  }
+
   function importer() {
     const entree = el("input", { type: "file", accept: ".json,application/json", hidden: true });
     entree.addEventListener("cancel", () => entree.remove());
@@ -1698,10 +1741,11 @@
       const erreur = R.erreurDocument(recu);
       if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
 
+      if (recu.espace.id === doc.espace.id && R.supprimesDans(doc, recu).length) return ouvrirRetour(recu);
       if (recu.espace.id === doc.espace.id) {
         const { changements, bilan } = R.fusionner(doc, recu);
         await appliquer(changements);
-        annoncer(bilan.ajoutes + " ajout(s), " + bilan.misAJour + " mise(s) à jour." + (bilan.conflits ? " " + bilan.conflits + " différence(s) : la version de cet appareil est gardée." : ""));
+        annoncer(texteBilan(bilan));
         return;
       }
       if (doc.enfants.length && !confirm("Cette sauvegarde vient d'un autre appareil. Elle va REMPLACER définitivement toutes les données présentes ici. Continuer ?")) return;

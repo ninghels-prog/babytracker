@@ -399,6 +399,8 @@
       }
     }
     if (!doc.personnes.length) return non;
+    const t = doc.espace.supprimes;
+    if (t !== undefined && (!Array.isArray(t) || t.some((x) => !x || typeof x.enfantId !== "string" || !dateValide(x.le)))) return non;
     const suiviOk = (s) => s && Number.isInteger(s.revision) && s.revision > 0 && dateValide(s.modifieLe) &&
       (s.supprimeLe === null || dateValide(s.supprimeLe));
     const ids = new Set(doc.enfants.map((e) => e.id));
@@ -430,6 +432,46 @@
 
   /* Fusion d'une sauvegarde du même espace : la révision la plus haute gagne.
      À révision égale et contenu différent, on garde la version locale et on le signale. */
+  /* Le document sans un enfant : ni sa fiche, ni ses saisies, ni ce qui n'était prévu que pour lui.
+     Un soin partagé reste pour les autres ; « ajuster » reçoit sa fiche déjà nettoyée. */
+  function sansEnfant(doc, enfantId, ajuster) {
+    return Object.assign({}, doc, {
+      enfants: doc.enfants.filter((e) => e.id !== enfantId),
+      evenements: doc.evenements.filter((e) => e.enfantId !== enfantId),
+      soins: doc.soins.filter((s) => s.enfantId !== enfantId).map((s) => {
+        if (!(s.prevus || []).some((p) => p.enfantId === enfantId)) return s;
+        const prevus = s.prevus.filter((p) => p.enfantId !== enfantId);
+        return ajuster ? ajuster(s, prevus) : Object.assign({}, s, { prevus });
+      })
+    });
+  }
+  const traces = (doc) => doc.espace.supprimes || [];
+  const avecTraces = (doc, supprimes) => Object.assign({}, doc, { espace: Object.assign({}, doc.espace, { supprimes }) });
+
+  /* Suppression définitive. Il ne reste qu'un identifiant tiré au hasard et une date, sans prénom ni donnée de santé :
+     ils servent à demander avant qu'une ancienne sauvegarde ne fasse revenir l'enfant. */
+  function supprimerEnfant(doc, enfantId, meta, maintenant) {
+    return avecTraces(sansEnfant(doc, enfantId, (s, prevus) => reviser(s, { prevus }, meta, maintenant)),
+      [...traces(doc).filter((t) => t.enfantId !== enfantId), { enfantId, le: versIso(maintenant) }]);
+  }
+
+  /* Enfants supprimés ici et encore présents dans la sauvegarde reçue. */
+  const supprimesDans = (doc, recu) => traces(doc).map((t) => ({ enfant: recu.enfants.find((e) => e.id === t.enfantId), le: t.le })).filter((x) => x.enfant);
+
+  /* Fusion d'une sauvegarde qui contient des enfants supprimés : seuls ceux de « reviennent » sont repris. */
+  function fusionnerSans(doc, recu, reviennent, meta, maintenant) {
+    let filtre = recu;
+    for (const { enfant } of supprimesDans(doc, recu)) if (!reviennent.includes(enfant.id)) filtre = sansEnfant(filtre, enfant.id);
+    const r = fusionner(doc, filtre);
+    /* Les soins partagés ont pu changer depuis : on n'y rajoute que ce qui était prévu pour ces enfants. */
+    const soins = r.doc.soins.map((s) => {
+      const autre = filtre.soins.find((x) => x.id === s.id);
+      const manque = autre ? (autre.prevus || []).filter((p) => reviennent.includes(p.enfantId) && !(s.prevus || []).some((q) => q.enfantId === p.enfantId)) : [];
+      return manque.length ? reviser(s, { prevus: [...(s.prevus || []), ...manque] }, meta, maintenant) : s;
+    });
+    return { doc: avecTraces(Object.assign({}, r.doc, { soins }), traces(doc).filter((t) => !reviennent.includes(t.enfantId))), bilan: r.bilan };
+  }
+
   function fusionner(local, recu) {
     const doc = Object.assign({}, local);
     const bilan = { ajoutes: 0, misAJour: 0, conflits: 0 };
@@ -468,5 +510,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans };
 });
