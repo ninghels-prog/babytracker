@@ -154,6 +154,7 @@
   }
   /* La plage en cours, commencée aujourd'hui ou hier, sinon null. */
   const plageEnCours = (plage, maintenant) => [0, -1].map((n) => plageDuJour(plage, decalerJour(maintenant, n))).find((p) => p.de <= +maintenant && +maintenant < p.a) || null;
+  const estLaNuit = (enfant, maintenant) => !!plageEnCours(plagesDe(enfant).nuit, maintenant);
   const estGenre = (genre) => (e) => genre === "repas" ? estRepas(e) : e.type === genre;
   /* Première saisie d'un genre qui touche la plage. Un dodo commencé avant compte aussi. */
   const noteDans = (evenements, enfantId, genre, p, maintenant) => vivants(evenements).filter((e) => e.enfantId === enfantId && estGenre(genre)(e) && debut(e) < p.a && debut(e) <= +maintenant &&
@@ -572,5 +573,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, MOMENTS, PLAGES, plagesDe, plageValide, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });

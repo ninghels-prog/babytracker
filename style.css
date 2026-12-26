@@ -398,3 +398,4 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .chose { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 12px; border: 1px dashed var(--trait); border-radius: 22px; background: var(--carte); color: var(--texte); } .chose.notee { border-style: solid; border-color: var(--c); }
 .bloc h3 { margin: 10px 0 0; font-size: 1rem; }
 .feuille .heures-moment { grid-template-columns: 1fr 1fr; }
+.son { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--trait); } .son > :first-child { flex: 1; min-width: 0; } .son .son-nom { flex: 1; } .son .bouton { flex: none; padding-inline: 14px; }

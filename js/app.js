@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour;
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons;
   const stockage = self.Stockage.stockageLocal("babytracker-multi");
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
@@ -95,6 +95,8 @@
   }
   const changer = (evenements) => appliquer(evenements.map((objet) => ({ collection: "evenements", objet })));
   const reviser = (e, changements) => R.reviser(e, changements, meta, new Date());
+  /* Un son sur ce téléphone, si la personne l'a voulu. Les corrections restent muettes. */
+  const sonner = (nouveaux) => S.pour(nouveaux, R.estLaNuit(actifs()[0], new Date()));
   const courant = (e) => doc.evenements.find((x) => x.id === e.id);
 
   /* ---------- Feuille de saisie ---------- */
@@ -801,7 +803,9 @@
       }).concat(retires.map((e) => reviser(e, { supprimeLe: R.versIso(maintenant) })));
       prets.push(...closes);
       const avant = new Map(prets.map((e) => [e.id, courant(e)]));
+      const nouveaux = prets.filter((e) => !courant(e));
       await appliquer([...prets.map((objet) => ({ collection: "evenements", objet })), ...aGarder.map((objet) => ({ collection: "soins", objet }))]);
+      sonner(nouveaux);
       annoncer(existant ? "Correction enregistrée." : (types ? LOGOS[types.lire()][0] : s.titre) + " : " + retenus.map((b) => b.enfant.prenom).join(", "),
         () => essayer(() => changer(prets.map((e) => avant.get(e.id) ? reviser(courant(e), Object.assign(retour(avant.get(e.id)), { supprimeLe: null })) : reviser(courant(e), { supprimeLe: R.versIso(new Date()) })))));
     }, { logos: LOGOS_GENRE[genre], supprimer: existant && (async () => {
@@ -1024,6 +1028,7 @@
       const maintenant = new Date();
       const e = { id: R.nouvelId("evt"), enfantId: enfant.id, saisieGroupeeId: null, type: "soin", debut: R.versIso(maintenant), fin: null, details: { nom: soin.nom }, note: "", suivi: R.suiviNeuf(meta, maintenant) };
       await changer([e]);
+      sonner([e]);
       annoncer(soin.nom + " noté : " + enfant.prenom, () => essayer(() => changer([reviser(courant(e), { supprimeLe: R.versIso(new Date()) })])));
     });
   }
@@ -1790,6 +1795,27 @@
   }
 
   /* Choix du fond, chacun montré dans ses propres couleurs. */
+  function blocSons() {
+    const garder = (nouveau) => { if (!S.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); suivre(); };
+    const mode = choix("Quand tu enregistres", S.MODES, S.lire().mode, () => garder({ mode: mode.lire() }));
+    const nuit = coche("Silence pendant la nuit (" + plageLue(R.plagesDe(actifs()[0]).nuit) + ")", S.lire().silenceNuit);
+    nuit.noeud.addEventListener("change", () => garder({ silenceNuit: nuit.lire() }));
+    const lignes = S.NOMS.map(([cle, nom]) => {
+      const c = coche(nom, S.lire().types.includes(cle));
+      c.noeud.addEventListener("change", () => garder({ types: S.NOMS.map(([k]) => k).filter((k) => k === cle ? c.lire() : S.lire().types.includes(k)) }));
+      return { c, noeud: el("div", { className: "son" }, c.noeud, el("span", { className: "son-nom" }, nom), el("button", { type: "button", className: "bouton", "aria-label": "Écouter : " + nom, onclick: () => S.ecouter(cle) }, "Écouter")) };
+    });
+    const liste = el("div", {}, lignes.map((l) => l.noeud)), suite = el("div", { className: "pile" }, nuit.noeud, liste);
+    function suivre() {
+      const m = S.lire().mode;
+      suite.hidden = m === "rien";
+      for (const l of lignes) { l.c.noeud.hidden = m !== "choix"; l.noeud.lastChild.previousSibling.hidden = m === "choix"; }
+    }
+    suivre();
+    return S.possible() && el("section", { className: "bloc" }, el("h2", {}, "Sons"),
+      el("p", { className: "doux" }, "Un petit son peut confirmer ce que tu notes. Ce choix ne vaut que pour cet appareil."), mode.noeud, suite);
+  }
+
   function blocAmbiance() {
     const garder = (nouveau) => { if (!A.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); };
     const clarte = choix("Clair ou sombre", A.CLARTES, A.lire().clarte, () => { garder({ clarte: clarte.lire() }); montrer(); });
@@ -1903,6 +1929,8 @@
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
           el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Les sons"),
+          el("p", {}, "Au départ, l'app est muette. Dans les réglages, « Sons » permet de tout activer, ou de choisir : pipi, caca, pleurs et d'autres. Le son se joue quand tu enregistres, jamais pendant la nuit si tu laisses le silence activé.")),
         el("section", { className: "bloc" }, el("h2", {}, "Le rond de chaque enfant"),
           [["nourrisson", "Nourrisson", "Jusqu'à 1 an."], ["bambin", "Bambin", "De 1 à 3 ans."], ["petit", "Petit enfant", "À partir de 3 ans."]].map(([a, nom, quand]) =>
             explique(el("span", { className: "badge c-bleu" }, svg("svg", { viewBox: "0 0 40 40", class: "silhouette" }, ...SILHOUETTES[a].map(([t, x]) => svg(t, x)))), nom, quand)),
@@ -1927,6 +1955,7 @@
         blocInstaller(false),
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
         blocAmbiance(),
+        blocSons(),
         blocMaj(),
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
           el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut noter et consulter l'historique.")),

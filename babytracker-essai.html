@@ -410,6 +410,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .chose { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 12px; border: 1px dashed var(--trait); border-radius: 22px; background: var(--carte); color: var(--texte); } .chose.notee { border-style: solid; border-color: var(--c); }
 .bloc h3 { margin: 10px 0 0; font-size: 1rem; }
 .feuille .heures-moment { grid-template-columns: 1fr 1fr; }
+.son { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--trait); } .son > :first-child { flex: 1; min-width: 0; } .son .son-nom { flex: 1; } .son .bouton { flex: none; padding-inline: 14px; }
 </style>
 <script>
 /* L'ambiance de l'app : le fond, et le mode clair ou sombre.
@@ -656,6 +657,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   /* La plage en cours, commencée aujourd'hui ou hier, sinon null. */
   const plageEnCours = (plage, maintenant) => [0, -1].map((n) => plageDuJour(plage, decalerJour(maintenant, n))).find((p) => p.de <= +maintenant && +maintenant < p.a) || null;
+  const estLaNuit = (enfant, maintenant) => !!plageEnCours(plagesDe(enfant).nuit, maintenant);
   const estGenre = (genre) => (e) => genre === "repas" ? estRepas(e) : e.type === genre;
   /* Première saisie d'un genre qui touche la plage. Un dodo commencé avant compte aussi. */
   const noteDans = (evenements, enfantId, genre, p, maintenant) => vivants(evenements).filter((e) => e.enfantId === enfantId && estGenre(genre)(e) && debut(e) < p.a && debut(e) <= +maintenant &&
@@ -1074,7 +1076,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, MOMENTS, PLAGES, plagesDe, plageValide, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
 </script>
 <script>
@@ -1124,7 +1126,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.28.0";
+  const VERSION = "0.29.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -1310,9 +1312,92 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 })(self);
 </script>
 <script>
+/* De petits sons quand une saisie est enregistrée. Coupés au départ.
+   Ils sont fabriqués par l'appareil, note par note : aucun fichier, aucun réseau, aucun droit d'auteur.
+   Le choix est gardé sur l'appareil, à part des données : chaque téléphone a le sien. */
+(function (racine) {
+  "use strict";
+  const CLE = "babytracker-sons";
+  const MODES = [["rien", "Aucun"], ["tout", "Tous"], ["choix", "Je choisis"]];
+  /* [fréquence de départ, fréquence d'arrivée, début, durée, force, forme] ; temps en secondes. */
+  const NOTES = {
+    pipi: [0, 0.11, 0.22, 0.31].map((t, i) => [1500 - i * 130, 850 - i * 60, t, 0.09, 0.5, "sine"]),
+    caca: [[230, 75, 0, 0.26, 1, "sine"], [150, 260, 0.27, 0.09, 0.6, "sine"]],
+    couche: [[520, 620, 0, 0.08, 0.5, "triangle"], [780, 880, 0.1, 0.12, 0.5, "triangle"]],
+    repas: [[330, 210, 0, 0.12, 0.8, "sine"], [350, 220, 0.18, 0.12, 0.8, "sine"], [390, 240, 0.36, 0.14, 0.8, "sine"]],
+    rot: [[125, 85, 0, 0.3, 0.7, "triangle"]],
+    sommeil: [[659, 659, 0, 0.32, 0.6, "sine"], [523, 523, 0.26, 0.32, 0.55, "sine"], [392, 392, 0.52, 0.5, 0.5, "sine"]],
+    loisir: [523, 659, 784, 1047].map((f, i) => [f, f, i * 0.09, 0.16, 0.5, "triangle"]),
+    rires: [[620, 820, 0], [680, 900, 0.12], [740, 980, 0.24], [680, 880, 0.36]].map(([a, b, t]) => [a, b, t, 0.09, 0.55, "triangle"]),
+    pleurs: [[620, 430, 0, 0.32, 0.5, "triangle"], [560, 370, 0.38, 0.4, 0.4, "triangle"]],
+    soin: [[880, 880, 0, 0.28, 0.5, "sine"], [1319, 1319, 0.14, 0.42, 0.4, "sine"]],
+    autre: [[660, 660, 0, 0.22, 0.5, "sine"]]
+  };
+  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, médicament"], ["autre", "Autres humeurs"]];
+  const FORCE = 0.22;
+
+  let choix = {};
+  try { choix = JSON.parse(localStorage.getItem(CLE)) || {}; } catch (e) { console.warn(e); }
+  choix = { mode: MODES.some(([m]) => m === choix.mode) ? choix.mode : "rien", types: Array.isArray(choix.types) ? choix.types.filter((t) => Object.hasOwn(NOTES, t)) : ["pipi", "caca", "pleurs"], silenceNuit: choix.silenceNuit !== false };
+  function changer(nouveau) {
+    choix = Object.assign({}, choix, nouveau);
+    try { localStorage.setItem(CLE, JSON.stringify(choix)); return true; } catch (e) { console.warn(e); return false; }
+  }
+
+  /* Ce qu'un événement fait entendre. */
+  function sonsDe(e) {
+    const d = e.details;
+    if (e.type === "couche") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["couche"];
+    if (e.type === "biberon" || e.type === "allaitement") return ["repas", d.rot === "oui" && "rot"].filter(Boolean);
+    if (e.type === "humeur") return [["joyeux", "rit"].includes(d.humeur) ? "rires" : ["pleure", "boude"].includes(d.humeur) ? "pleurs" : "autre"];
+    return [["sommeil", "loisir"].includes(e.type) ? e.type : "soin"];
+  }
+
+  const duree = (cle) => Math.max(...NOTES[cle].map((n) => n[2] + n[3]));
+  function composer(ctx, cle, quand) {
+    for (const [de, a, t, long, force, forme] of NOTES[cle]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), debut = quand + t;
+      o.type = forme;
+      o.frequency.setValueAtTime(de, debut);
+      o.frequency.exponentialRampToValueAtTime(a, debut + long);
+      /* Une montée et une descente douces évitent le claquement. */
+      g.gain.setValueAtTime(0.0001, debut);
+      g.gain.exponentialRampToValueAtTime(force * FORCE, debut + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, debut + long);
+      o.connect(g).connect(ctx.destination);
+      o.start(debut); o.stop(debut + long + 0.02);
+    }
+  }
+
+  let ctx = null;
+  const possible = () => !!(racine.AudioContext || racine.webkitAudioContext);
+  /* Le navigateur n'autorise le son qu'à partir d'un appui. */
+  function reveiller() {
+    if (!possible()) return;
+    if (!ctx) ctx = new (racine.AudioContext || racine.webkitAudioContext)();
+    if (ctx.state !== "running") ctx.resume().catch((e) => console.warn(e));
+  }
+  document.addEventListener("click", () => { if (choix.mode !== "rien") reveiller(); }, true);
+
+  /* Deux sons au plus, l'un après l'autre : la saisie pour trois bébés ne fait pas un concert. */
+  function jouer(cles) {
+    if (!ctx) return;
+    let quand = ctx.currentTime + 0.03;
+    for (const cle of [...new Set(cles)].slice(0, 2)) { composer(ctx, cle, quand); quand += duree(cle) + 0.08; }
+  }
+  const actifs = (cles) => choix.mode === "tout" ? cles : choix.mode === "choix" ? cles.filter((c) => choix.types.includes(c)) : [];
+
+  racine.Sons = {
+    MODES, NOMS, sonsDe, composer, duree, changer, possible, lire: () => choix,
+    pour(evenements, laNuit) { if (choix.mode !== "rien" && !(laNuit && choix.silenceNuit)) jouer(actifs(evenements.flatMap(sonsDe))); },
+    ecouter(cle) { reveiller(); jouer([cle]); }
+  };
+})(self);
+</script>
+<script>
 (function () {
   "use strict";
-  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour;
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons;
   const stockage = self.Stockage.stockageLocal("babytracker-multi");
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
@@ -1407,6 +1492,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   const changer = (evenements) => appliquer(evenements.map((objet) => ({ collection: "evenements", objet })));
   const reviser = (e, changements) => R.reviser(e, changements, meta, new Date());
+  /* Un son sur ce téléphone, si la personne l'a voulu. Les corrections restent muettes. */
+  const sonner = (nouveaux) => S.pour(nouveaux, R.estLaNuit(actifs()[0], new Date()));
   const courant = (e) => doc.evenements.find((x) => x.id === e.id);
 
   /* ---------- Feuille de saisie ---------- */
@@ -2113,7 +2200,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       }).concat(retires.map((e) => reviser(e, { supprimeLe: R.versIso(maintenant) })));
       prets.push(...closes);
       const avant = new Map(prets.map((e) => [e.id, courant(e)]));
+      const nouveaux = prets.filter((e) => !courant(e));
       await appliquer([...prets.map((objet) => ({ collection: "evenements", objet })), ...aGarder.map((objet) => ({ collection: "soins", objet }))]);
+      sonner(nouveaux);
       annoncer(existant ? "Correction enregistrée." : (types ? LOGOS[types.lire()][0] : s.titre) + " : " + retenus.map((b) => b.enfant.prenom).join(", "),
         () => essayer(() => changer(prets.map((e) => avant.get(e.id) ? reviser(courant(e), Object.assign(retour(avant.get(e.id)), { supprimeLe: null })) : reviser(courant(e), { supprimeLe: R.versIso(new Date()) })))));
     }, { logos: LOGOS_GENRE[genre], supprimer: existant && (async () => {
@@ -2336,6 +2425,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       const maintenant = new Date();
       const e = { id: R.nouvelId("evt"), enfantId: enfant.id, saisieGroupeeId: null, type: "soin", debut: R.versIso(maintenant), fin: null, details: { nom: soin.nom }, note: "", suivi: R.suiviNeuf(meta, maintenant) };
       await changer([e]);
+      sonner([e]);
       annoncer(soin.nom + " noté : " + enfant.prenom, () => essayer(() => changer([reviser(courant(e), { supprimeLe: R.versIso(new Date()) })])));
     });
   }
@@ -3102,6 +3192,27 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   /* Choix du fond, chacun montré dans ses propres couleurs. */
+  function blocSons() {
+    const garder = (nouveau) => { if (!S.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); suivre(); };
+    const mode = choix("Quand tu enregistres", S.MODES, S.lire().mode, () => garder({ mode: mode.lire() }));
+    const nuit = coche("Silence pendant la nuit (" + plageLue(R.plagesDe(actifs()[0]).nuit) + ")", S.lire().silenceNuit);
+    nuit.noeud.addEventListener("change", () => garder({ silenceNuit: nuit.lire() }));
+    const lignes = S.NOMS.map(([cle, nom]) => {
+      const c = coche(nom, S.lire().types.includes(cle));
+      c.noeud.addEventListener("change", () => garder({ types: S.NOMS.map(([k]) => k).filter((k) => k === cle ? c.lire() : S.lire().types.includes(k)) }));
+      return { c, noeud: el("div", { className: "son" }, c.noeud, el("span", { className: "son-nom" }, nom), el("button", { type: "button", className: "bouton", "aria-label": "Écouter : " + nom, onclick: () => S.ecouter(cle) }, "Écouter")) };
+    });
+    const liste = el("div", {}, lignes.map((l) => l.noeud)), suite = el("div", { className: "pile" }, nuit.noeud, liste);
+    function suivre() {
+      const m = S.lire().mode;
+      suite.hidden = m === "rien";
+      for (const l of lignes) { l.c.noeud.hidden = m !== "choix"; l.noeud.lastChild.previousSibling.hidden = m === "choix"; }
+    }
+    suivre();
+    return S.possible() && el("section", { className: "bloc" }, el("h2", {}, "Sons"),
+      el("p", { className: "doux" }, "Un petit son peut confirmer ce que tu notes. Ce choix ne vaut que pour cet appareil."), mode.noeud, suite);
+  }
+
   function blocAmbiance() {
     const garder = (nouveau) => { if (!A.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); };
     const clarte = choix("Clair ou sombre", A.CLARTES, A.lire().clarte, () => { garder({ clarte: clarte.lire() }); montrer(); });
@@ -3215,6 +3326,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
           el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Les sons"),
+          el("p", {}, "Au départ, l'app est muette. Dans les réglages, « Sons » permet de tout activer, ou de choisir : pipi, caca, pleurs et d'autres. Le son se joue quand tu enregistres, jamais pendant la nuit si tu laisses le silence activé.")),
         el("section", { className: "bloc" }, el("h2", {}, "Le rond de chaque enfant"),
           [["nourrisson", "Nourrisson", "Jusqu'à 1 an."], ["bambin", "Bambin", "De 1 à 3 ans."], ["petit", "Petit enfant", "À partir de 3 ans."]].map(([a, nom, quand]) =>
             explique(el("span", { className: "badge c-bleu" }, svg("svg", { viewBox: "0 0 40 40", class: "silhouette" }, ...SILHOUETTES[a].map(([t, x]) => svg(t, x)))), nom, quand)),
@@ -3239,6 +3352,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         blocInstaller(false),
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
         blocAmbiance(),
+        blocSons(),
         blocMaj(),
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
           el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut noter et consulter l'historique.")),
