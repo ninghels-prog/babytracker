@@ -324,3 +324,5 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .logo.l-promenade { fill: var(--vert); } .logo.l-promenade .trace { stroke: var(--vert); }
 .logo.l-ecran { fill: var(--alerte); } .logo.l-ecran .trace { stroke: var(--alerte); }
 .prise.avis { display: grid; gap: 8px; font-weight: 400; } .avis strong { color: var(--alerte); } .avis a { color: var(--accent); }
+.rang-boutons { display: flex; flex-wrap: wrap; gap: 8px; } .rang-boutons .bouton { flex: 1 1 auto; }
+.etapes { margin: 0; padding-left: 1.3em; display: grid; gap: 12px; } .etapes .logo { vertical-align: middle; margin-left: 8px; }

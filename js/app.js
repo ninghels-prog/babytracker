@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const R = self.Regles, A = self.Ambiance, V = self.Verrou;
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation;
   const stockage = self.Stockage.stockageLocal("babytracker-multi");
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
@@ -805,7 +805,7 @@
   function ecranAccueil() {
     const maintenant = new Date();
     return [entete("Aujourd'hui", lien("Historique", aller("historique")), lien("Réglages", aller("reglages"))),
-      el("div", { className: "pile" }, rappelRetrait(), rappelSauvegarde(maintenant),
+      el("div", { className: "pile" }, rappelRetrait(), blocInstaller(true), rappelSauvegarde(maintenant),
         actifs().length > 1 && el("p", { className: "doux" }, "Touche une carte pour choisir pour qui tu notes."),
         el("div", { className: "enfants" }, actifs().map((e) => carteEnfant(e, maintenant))))];
   }
@@ -1163,6 +1163,55 @@
     });
   }
 
+  /* ---------- Installation ---------- */
+
+  /* Dessins proches des boutons à chercher dans Safari. */
+  const signe = (...formes) => { const n = dessin24(26, ...formes.map((d) => ["path", { d, class: "trace" }])); n.setAttribute("class", "logo"); n.setAttribute("aria-hidden", "true"); return n; };
+  const signePartager = () => signe("M8 9H5v12h14V9h-3", "M12 15V3M8 7l4-4 4 4");
+  const signeAjouter = () => signe("M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3Z", "M12 8v8M8 12h8");
+
+  async function installer() {
+    if (!I.direct()) return ouvrirEtapes();
+    if (!(await I.demander())) annoncer("L'app n'est pas installée. Tu retrouves ce bouton dans les réglages.");
+    afficher();
+  }
+
+  function ouvrirEtapes() {
+    const etape = (texte, dessin) => el("li", {}, el("span", {}, texte), dessin);
+    const deja = doc.enfants.length > 0;
+    const liste = (...etapes) => el("ol", { className: "etapes" }, etapes);
+    if (I.appareil === "iphone") {
+      return ouvrirDetail("Installer sur iPhone ou iPad", el("div", { className: "pile" },
+        deja && el("section", { className: "bloc" }, el("h2", {}, "1. Garde d'abord tes données"),
+          el("p", {}, "L'app installée commence vide : elle ne voit pas ce que tu as noté ici. Fais une sauvegarde et choisis « Enregistrer dans Fichiers »."),
+          estAdmin() && !codeAdmin() ? bouton("Faire une sauvegarde", exporter, "principal") : el("p", { className: "doux" }, "Un responsable admin peut la faire dans les réglages.")),
+        el("section", { className: "bloc" }, el("h2", {}, (deja ? "2. " : "") + "Ajoute l'app"), liste(
+          etape("Ouvre cette page dans Safari."),
+          etape("Touche Partager. Si tu ne vois pas ce bouton, touche d'abord « ••• ».", signePartager()),
+          etape("Fais défiler, puis touche « Sur l'écran d'accueil ». Ce choix est parfois derrière « Afficher plus ».", signeAjouter()),
+          etape("Si « Ouvrir comme app web » est proposé, laisse-le activé. Touche « Ajouter »."))),
+        deja && el("section", { className: "bloc" }, el("h2", {}, "3. Reprends tes données"), liste(
+          etape("Ouvre l'app avec sa nouvelle icône."),
+          etape("Touche « Restaurer une sauvegarde » et choisis le fichier."),
+          etape("Ensuite, utilise toujours l'icône : ce que tu notes dans Safari reste à part.")))));
+    }
+    const android = I.appareil === "android";
+    return ouvrirDetail("Installer l'app", el("div", { className: "pile" },
+      el("section", { className: "bloc" }, android
+        ? liste(etape("Ouvre cette page dans Chrome."), etape("Touche le menu ⋮, en haut à droite."), etape("Touche « Installer l'application » ou « Ajouter à l'écran d'accueil »."))
+        : liste(etape("Ouvre cette page dans Chrome ou Edge."), etape("Clique sur l'icône d'installation dans la barre d'adresse, ou cherche « Installer » dans le menu du navigateur."))),
+      el("p", { className: "doux" }, "Si l'app est déjà installée, ces choix n'apparaissent pas : cherche son icône."),
+      deja && el("p", { className: "doux" }, "Tu retrouves tes données si tu installes l'app depuis ce navigateur. Si tu en changes, fais une sauvegarde dans les réglages, puis restaure-la dans l'app installée.")));
+  }
+
+  function blocInstaller(accueil) {
+    if (!(accueil ? I.aProposer() : I.utile())) return null;
+    return el("section", { className: "bloc" }, el("h2", {}, "Installer l'app"),
+      el("p", {}, "Elle s'ouvre avec son icône, en plein écran, et marche sans Internet."),
+      el("div", { className: "rang-boutons" }, bouton(I.direct() ? "Installer" : "Voir comment faire", () => essayer(installer), "principal"),
+        accueil && bouton("Plus tard", () => { I.reporter(); afficher(); annoncer("Tu retrouves l'installation dans les réglages."); })));
+  }
+
   /* ---------- Partie admin ---------- */
 
   const codeAdmin = () => V.actif(meta.verrou, Date.now());
@@ -1253,6 +1302,7 @@
     const acces = estAdmin(), ferme = acces && codeAdmin() && !ouvert;
     return [entete("Réglages", lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
+        blocInstaller(false),
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
         blocAmbiance(),
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
@@ -1291,6 +1341,8 @@
       el("p", {}, "Suis les repas, les couches et le sommeil de plusieurs bébés à la fois. Tout reste sur cet appareil."),
       libre && bouton("Ajouter un enfant", () => ouvrirEnfant(), "principal"),
       libre && bouton("Restaurer une sauvegarde", importer),
+      I.appareil === "iphone" && I.ouverteEnApp() && el("p", {}, "Tu avais déjà noté des enfants dans Safari ? Ils n'ont pas disparu, mais l'app installée ne les voit pas. Dans Safari, ouvre Réglages et touche « Faire une sauvegarde ». Reviens ensuite ici pour la restaurer."),
+      blocInstaller(true),
       (doc.enfants.length > 0 || !libre) && lien("Réglages et enfants archivés", aller("reglages")))];
   }
 
@@ -1412,6 +1464,10 @@
     afficher();
     setInterval(() => { if ((vue === "accueil" || vue === "fiche") && !feuille.open && !document.hidden) afficher(); }, 30000);
     addEventListener("resize", dessinerVue);
+    I.surChangement((installee) => {
+      if (!feuille.open) afficher();
+      if (installee) annoncer("L'app est installée. Ouvre-la avec son icône.");
+    });
     document.addEventListener("visibilitychange", async () => {
       if (document.hidden) ouvert = false;
       if (document.hidden || feuille.open) return;

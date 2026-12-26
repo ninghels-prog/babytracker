@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.12.0
+# BabyTracker Multi, version 0.13.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -49,6 +49,7 @@ L'app est faite de fichiers simples, sans programme à installer ni étape de fa
 | `js/stockage.js` | La couche d'abstraction des données : le seul fichier à remplacer pour passer au cloud |
 | `js/app.js` | Les écrans |
 | `js/ambiance.js` | Les fonds d'écran dessinés, et le mode clair ou sombre |
+| `js/installation.js` | Le message qui propose d'installer l'app |
 | `js/verrou.js` | Le code facultatif de la partie admin. Il évite les erreurs, ce n'est pas une vraie sécurité |
 | `babytracker-essai.html` | L'app entière en un seul fichier, créée par `outils/faire-essai.mjs` |
 | `sw.js` | Permet d'ouvrir l'app sans réseau |
