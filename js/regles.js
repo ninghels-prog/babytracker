@@ -139,6 +139,24 @@
     return r;
   }
 
+  /* Habitudes choisies par les parents : « après X, prévoir Y ». L'app rappelle, elle ne conseille pas.
+     Une habitude attend dès que X est fini, jusqu'à ce que Y soit noté, ou pendant trois heures au plus. */
+  const HABITUDES = ["repas", "sommeil", "couche", "loisir"];
+  const DELAI_HABITUDE = 3 * HEURE;
+  const habitudeValide = (h) => !!h && HABITUDES.includes(h.apres) && HABITUDES.includes(h.prevoir) && h.apres !== h.prevoir;
+  const memeHabitude = (a, b) => a.apres === b.apres && a.prevoir === b.prevoir;
+  function attentes(evenements, enfant, maintenant) {
+    const est = (genre) => (e) => (genre === "repas" ? estRepas(e) : e.type === genre) && debut(e) <= +maintenant;
+    return (enfant.habitudes || []).filter((h) => {
+      const x = dernier(evenements, enfant.id, est(h.apres));
+      if (!x || x.type === "sommeil" && !x.fin) return false;
+      const fini = x.fin ? Date.parse(x.fin) : debut(x) + (x.type === "loisir" ? x.details.minutes || 0 : 0) * 60000;
+      if (+maintenant < fini || +maintenant >= fini + DELAI_HABITUDE) return false;
+      const y = dernier(evenements, enfant.id, est(h.prevoir));
+      return !y || debut(y) < debut(x) && !(y.type === "sommeil" && !y.fin);
+    });
+  }
+
   const rotProposable = (parties, maintenant) => parties.every((e) => e.details.rot !== "oui") && parties.some((e) => peutNoterRot(e, maintenant));
 
   const derniereFois = (evenements, enfantId, genre, nom) => dernier(evenements, enfantId, (e) => e.type === genre && cleNom(e.details.nom) === cleNom(nom));
@@ -295,6 +313,8 @@
   /* Ce que la saisie propose d'abord. Le réglage de l'enfant passe avant celui de la personne
      qui utilise l'appareil,
      puis vient le dernier repas noté. Ce ne sont que des propositions. */
+  /* Type de repas fixé par un réglage, sinon null : rien n'est alors choisi d'avance. */
+  const repasRegle = (enfant, allaite) => enfant.allaite === false || allaite === false ? "biberon" : allaite === true ? "allaitement" : null;
   function repasPropose(enfant, allaite, dernierRepas, dernierBiberon) {
     let type = dernierRepas ? dernierRepas.type : "biberon";
     if (enfant.allaite === false) type = "biberon";
@@ -384,7 +404,8 @@
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) ||
+          (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
     for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
@@ -446,6 +467,6 @@
   }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
-    estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait };
+    estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes };
 });

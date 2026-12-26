@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.16.0
+# BabyTracker Multi, version 0.17.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -75,6 +75,7 @@ Depuis 0.12.0 : type `loisir` (`activite`, `nom` si « autre », `minutes`). Le 
 Depuis 0.15.0, les parties d'un même repas (tétée et complément, ou deux biberons) partagent `repasId`, dans l'ordre de `rangRepas`.
 Depuis 0.16.0 : `seinGauche` et `seinDroit` (la durée reste facultative), `marque` sur un biberon de lait en poudre, et `laitDefaut` sur la fiche d'un enfant.
 Les dates de changement de marque sont calculées à partir des biberons notés.
+Depuis 0.17.0 : `habitudes` sur la fiche d'un enfant, une liste de `{apres, prevoir}`.
 La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
 Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
 

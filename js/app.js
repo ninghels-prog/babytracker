@@ -103,7 +103,7 @@
           erreur.hidden = false;
         } finally { occupe = false; }
       }
-    }, el("h1", { id: "feuille-titre", tabIndex: -1, autofocus: true }, titre), contenu,
+    }, el("h1", { id: "feuille-titre", tabIndex: -1, autofocus: true }, (o.logos || []).map((c) => logo(c, 26)), titre), contenu,
       el("div", { className: "pied" }, erreur,
         el("div", { className: "rang" },
           bouton("Fermer", () => feuille.close()),
@@ -335,8 +335,8 @@
     };
   }
 
-  /* Détails d'un repas pour un enfant. Biberon et tétée partent de zéro. Utiliser l'un grise l'autre ;
-     les deux ensemble, ou un second biberon, demandent un geste de plus. */
+  /* Détails d'un repas pour un enfant, par étapes : Biberon ou Tétée, puis seulement les choix utiles.
+     Les deux ensemble, ou un second biberon, demandent un geste de plus. Seul ce qui est affiché est enregistré. */
   function detailsRepas(enfant, existant) {
     const parties = existant ? R.repasEntier(doc.evenements, existant) : [];
     const bibs = parties.filter((e) => e.type === "biberon"), sein = parties.find((e) => e.type === "allaitement");
@@ -344,7 +344,8 @@
     const propose = R.repasPropose(enfant, responsable().allaite, R.dernier(doc.evenements, enfant.id, R.estRepas), dernierBib);
     const autreLait = (l) => l === "maternel" ? "artificiel" : "maternel";
     const t = sein ? sein.details : {};
-    let pret = false, lesDeux = bibs.length > 0 && !!sein, second = bibs.length > 1;
+    const regle = existant ? null : R.repasRegle(enfant, responsable().allaite);
+    let pret = false, avecBiberon = bibs.length > 0 || regle === "biberon", avecTetee = !!sein || regle === "allaitement", second = bibs.length > 1;
     const suivre = () => { if (pret) actualiser(); };
 
     const un = unBiberon(enfant, bibs[0], propose.lait, "", suivre);
@@ -360,55 +361,58 @@
     };
     const gauche = cote("Sein gauche", t.seinGauche, t.minGauche), droite = cote("Sein droit", t.seinDroit, t.minDroite);
     const ressenti = jauge("A tété (à ton impression)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: suivre });
-    /* Ancienne tétée notée sans aucun détail : elle reste une tétée tant qu'on ne l'efface pas. */
-    let sansDetail = !!sein && !gauche.choisi() && !droite.choisi() && ressenti.lire() === null;
+    /* Une ancienne tétée notée sans aucun détail reste valable. */
+    const sansDetail = !!sein && !gauche.choisi() && !droite.choisi() && ressenti.lire() === null;
     const teteeActive = () => sansDetail || gauche.choisi() || droite.choisi() || ressenti.lire() !== null;
-    const effacerTetee = lien("Effacer la tétée", () => { sansDetail = false; gauche.ecrire(false, null); droite.ecrire(false, null); ressenti.ecrire(null); actualiser(); });
+    /* Enfant noté « non allaité » : la tétée n'est plus proposée, sauf pour corriger une ancienne saisie. */
+    const sansTetee = enfant.allaite === false && !sein;
 
     const rappel = !existant && dernierBib && bouton(dernierBib.details.mlProposes + " ml, comme la dernière fois", () => { un.prepare.ecrire(dernierBib.details.mlProposes); un.demarrer(); });
     const plusSecond = bouton("Ajouter un second biberon", () => { second = true; deux.lait.ecrire(autreLait(un.lait.lire())); deux.demarrer(); actualiser(); });
     const moinsSecond = lien("Retirer le second biberon", () => { second = false; deux.vider(); });
     const zoneDeux = el("div", { className: "pile second-biberon" }, el("strong", {}, "Second biberon"), deux.choixDuLait, deux.noeud, moinsSecond);
     const graduation = el("p", { className: "doux" }, "La graduation suit la taille des biberons selon l'âge. Ce n'est pas une quantité conseillée.");
-    const fB = el("fieldset", { className: "pile partie" }, el("strong", {}, "Biberon"), un.choixDuLait, rappel, un.noeud, plusSecond, zoneDeux, graduation);
-    const fT = el("fieldset", { className: "pile partie" }, el("strong", {}, "Tétée"),
+    const fB = el("div", { className: "pile partie", role: "group", "aria-label": "Biberon" }, sansTetee && el("strong", {}, "Biberon"), un.choixDuLait, rappel, un.noeud, plusSecond, zoneDeux, graduation);
+    const fT = el("div", { className: "pile partie", role: "group", "aria-label": "Tétée" },
       el("div", { className: "avec-biberon" }, dessinTetee(), el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, droite.bouton)),
       gauche.temps, droite.temps,
-      el("details", { open: ressenti.lire() !== null }, el("summary", {}, "Préciser (facultatif)"), ressenti.noeud), effacerTetee);
-    const permettre = () => { lesDeux = true; actualiser(); };
-    const aussiT = bouton("Ajouter aussi une tétée", permettre), aussiB = bouton("Ajouter aussi un biberon", permettre);
-    /* Enfant noté « non allaité » : la tétée n'est plus proposée, sauf pour corriger une ancienne saisie. */
-    const sansTetee = enfant.allaite === false && !sein;
-    const zoneB = [fB, aussiB], zoneT = sansTetee ? [] : [fT, aussiT];
+      el("details", { open: ressenti.lire() !== null }, el("summary", {}, "Préciser (facultatif)"), ressenti.noeud));
+    /* Toucher un type ne garde que lui. « Ajouter aussi » affiche l'autre en plus. */
+    const garder = (b) => () => { avecBiberon = b; avecTetee = !b; actualiser(); };
+    const boutonB = el("button", { type: "button", className: "puce-logo", onclick: garder(true) }, logo("biberon", 30), "Biberon");
+    const boutonT = el("button", { type: "button", className: "puce-logo", onclick: garder(false) }, logo("tetee", 30), "Tétée");
+    const aussi = lien("", () => { avecBiberon = avecTetee = true; actualiser(); });
+    const rot = choix("Rot (facultatif)", [["", "Non noté"], ["oui", "Fait"], ["non", "Pas de rot"]], (parties.map((e) => e.details.rot).find(Boolean)) || "");
+    const regurgite = coche("A régurgité", parties.some((e) => e.details.regurgite));
+    const suite = el("div", { className: "pile" }, rot.noeud, regurgite.noeud);
 
     const actualiser = () => {
-      const b = un.actif() || (second && deux.actif()), s = teteeActive();
-      if (!b && !s) lesDeux = false;
-      fB.disabled = s && !b && !lesDeux;
-      fT.disabled = b && !s && !lesDeux;
-      aussiB.hidden = !fB.disabled;
-      aussiT.hidden = !fT.disabled;
-      if (rappel) rappel.hidden = b;
-      effacerTetee.hidden = !s;
+      boutonB.setAttribute("aria-pressed", String(avecBiberon));
+      boutonT.setAttribute("aria-pressed", String(avecTetee));
+      fB.hidden = !avecBiberon;
+      fT.hidden = !avecTetee;
+      suite.hidden = !avecBiberon && !avecTetee;
+      aussi.hidden = sansTetee || avecBiberon === avecTetee;
+      aussi.textContent = avecBiberon ? "Ajouter aussi une tétée" : "Ajouter aussi un biberon";
+      if (rappel) rappel.hidden = un.actif();
       un.deplier(un.actif());
       graduation.hidden = !un.actif();
       plusSecond.hidden = second || !un.actif();
       zoneDeux.hidden = !second;
     };
 
-    const rot = choix("Rot (facultatif)", [["", "Non noté"], ["oui", "Fait"], ["non", "Pas de rot"]], (parties.map((e) => e.details.rot).find(Boolean)) || "");
-    const regurgite = coche("A régurgité", parties.some((e) => e.details.regurgite));
     un.demarrer(); deux.demarrer();
     pret = true;
     actualiser();
     return {
       sources: parties,
       note: parties.map((e) => e.note).filter(Boolean).join(" ; "),
-      noeud: el("div", { className: "pile" }, (existant ? existant.type : propose.type) === "allaitement" ? [zoneT, zoneB].flat() : [zoneB, zoneT].flat(), rot.noeud, regurgite.noeud),
+      noeud: el("div", { className: "pile" }, !sansTetee && el("div", { className: "types-repas", role: "group", "aria-label": "Quel repas ?" }, boutonB, boutonT), fT, fB, aussi, suite),
       /* Un enfant non allaité garde son lait et ne reçoit pas de tétée : on ne lui copie que les quantités. */
-      copierVers(autre) { autre.recevoir({ un, deux, second, lesDeux, gauche, droite, ressenti }); },
+      copierVers(autre) { autre.recevoir({ un, deux, second, avecBiberon, avecTetee, gauche, droite, ressenti }); },
       recevoir(o) {
-        second = o.second; lesDeux = o.lesDeux;
+        second = o.second;
+        if (!sansTetee) { avecBiberon = o.avecBiberon; avecTetee = o.avecTetee; }
         /* Le lait réglé dans la fiche de l'enfant et sa marque ne sont pas remplacés. */
         const avecLait = !sansTetee && !enfant.laitDefaut;
         o.un.copier(un, avecLait); o.deux.copier(deux, avecLait);
@@ -419,10 +423,13 @@
       },
       lire() {
         const lus = [];
-        if (teteeActive()) lus.push({ type: "allaitement", details: { seinGauche: gauche.choisi(), seinDroit: droite.choisi(), minGauche: gauche.lire(), minDroite: droite.lire(), quantiteTetee: ressenti.lire() } });
-        if (un.actif()) lus.push(un.lire());
-        if (second && deux.actif()) lus.push(deux.lire());
-        if (!lus.length) throw new Error(sansTetee ? "Indique la quantité préparée, ou décoche cet enfant en haut." : "Règle le biberon ou choisis un sein, ou décoche cet enfant en haut.");
+        if (avecTetee && teteeActive()) lus.push({ type: "allaitement", details: { seinGauche: gauche.choisi(), seinDroit: droite.choisi(), minGauche: gauche.lire(), minDroite: droite.lire(), quantiteTetee: ressenti.lire() } });
+        if (avecBiberon && un.actif()) lus.push(un.lire());
+        if (avecBiberon && second && deux.actif()) lus.push(deux.lire());
+        const fin = ", ou décoche cet enfant en haut.";
+        if (!avecBiberon && !avecTetee) throw new Error("Choisis Biberon ou Tétée" + fin);
+        if (avecBiberon && !un.actif()) throw new Error("Indique la quantité préparée" + (avecTetee ? ", ou touche « Tétée » pour ne garder qu'elle." : fin));
+        if (avecTetee && !teteeActive()) throw new Error("Choisis un sein" + (avecBiberon ? ", ou touche « Biberon » pour ne garder que lui." : fin));
         /* Le rot et la régurgitation valent pour le repas : ils ne se notent qu'une fois. */
         lus.forEach((l, i) => Object.assign(l.details, i === lus.length - 1 ? { rot: rot.lire() || null, regurgite: regurgite.lire() } : { rot: null, regurgite: false }));
         return lus;
@@ -701,7 +708,7 @@
       await appliquer([...prets.map((objet) => ({ collection: "evenements", objet })), ...aGarder.map((objet) => ({ collection: "soins", objet }))]);
       annoncer(existant ? "Correction enregistrée." : s.titre + " : " + retenus.map((b) => b.enfant.prenom).join(", "),
         () => essayer(() => changer(prets.map((e) => avant.get(e.id) ? reviser(courant(e), Object.assign(retour(avant.get(e.id)), { supprimeLe: null })) : reviser(courant(e), { supprimeLe: R.versIso(new Date()) })))));
-    }, { supprimer: existant && (async () => {
+    }, { logos: LOGOS_GENRE[genre], supprimer: existant && (async () => {
       const parties = blocs[0].details.sources || [existant];
       await changer(parties.map((e) => reviser(courant(e), { supprimeLe: R.versIso(new Date()) })));
       annoncer("Saisie supprimée.", () => essayer(() => changer(parties.map((e) => reviser(courant(e), { supprimeLe: null })))));
@@ -798,11 +805,8 @@
     return el("div", { className: "mesure" }, el("span", { className: "doux" }, libelle), el("span", { className: "grand" }, valeur), detail && el("span", { className: "doux" }, detail));
   }
 
-  function texteFiche(enfant, maintenant) {
-    const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
-    const notes = prevus.filter((x) => x.notes.length >= (x.prevu.fois || 1)).length;
-    return prevus.length ? "Fiche du jour (soins notés : " + notes + "/" + prevus.length + ")" : "Fiche du jour";
-  }
+  const ageLu = (enfant, maintenant) => !enfant.dateNaissance ? "" : R.age(enfant.dateNaissance, maintenant) +
+    (enfant.datePrevue && enfant.datePrevue > enfant.dateNaissance ? " (corrigé : " + R.age(enfant.datePrevue, maintenant) + ")" : "");
 
   /* Fiche du jour d'un enfant : soins prévus en haut, puis le résumé et les saisies du jour. */
   function ecranFiche() {
@@ -814,7 +818,7 @@
     const b = R.bilanJour(evts, maintenant, maintenant);
     return [entete("Fiche du jour", lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
-        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, jourLong(maintenant)))),
+        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
         el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Soins prévus chaque jour"),
           !prevus.length && el("p", { className: "doux" }, "Rien de prévu." + (estAdmin() ? " Ajoute ici ce qui revient chaque jour, par exemple un bandage ou un médicament." : "")),
           prevus.map((x) => {
@@ -906,10 +910,64 @@
     }) });
   }
 
+  /* « Repas après le dodo » : les mots des habitudes, choisies par les parents. */
+  const PREVOIR = { repas: "Repas", sommeil: "Dodo", couche: "Couche", loisir: "Jeu" };
+  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["soin", "medicament"], loisir: ["jeu"] };
+  const nomHabitude = (h) => PREVOIR[h.prevoir] + " après " + PREVOIR[h.apres].toLowerCase();
+
+  const HEURES_FRISE = 6;
+  const colonnesAccueil = () => { const n = actifs().length; return n <= 3 ? Math.max(1, n) : 2; };
+
+  /* Frise des dernières heures : le temps descend, « maintenant » est en bas. Un appui ouvre la liste, où chaque saisie se corrige. */
+  function frise(enfant, evts, maintenant) {
+    const de = +maintenant - HEURES_FRISE * 3600000;
+    const hauteur = Math.round(Math.min(240, Math.max(130, innerHeight * 0.25))), taille = 17, pas = taille + 2;
+    const n = colonnesAccueil();
+    const largeur = (Math.min(760, document.documentElement.clientWidth) - 32 - 8 * (n - 1)) / n - 18;
+    const y = (t) => (Math.max(t, de) - de) / (+maintenant - de) * hauteur;
+    const placer = (noeud, haut, h) => { noeud.style.top = haut + "px"; if (h) noeud.style.height = h + "px"; return noeud; };
+    const vus = evts.filter((e) => Date.parse(e.debut) <= +maintenant && (e.type === "sommeil" && !e.fin || Date.parse(e.fin || e.debut) >= de));
+    const piste = placer(el("span", { className: "piste", "aria-hidden": "true" }), 0, hauteur);
+    const h = new Date(de);
+    h.setMinutes(0, 0, 0);
+    for (let t = +h + 3600000; t < +maintenant; t += 3600000) {
+      const heureT = new Date(t).getHours();
+      piste.append(placer(el("span", { className: "heure" }, heureT % 2 === 0 && y(t) > 6 && y(t) < hauteur - 8 && el("span", {}, heureT + "h")), y(t)));
+    }
+    const groupes = [];
+    for (const e of vus.slice().sort((a, b) => Date.parse(a.debut) - Date.parse(b.debut))) {
+      const t = Date.parse(e.debut);
+      if (e.type === "sommeil") {
+        const haut = Math.min(y(t), hauteur - 8), long = Math.max(8, y(e.fin ? Date.parse(e.fin) : +maintenant) - haut);
+        piste.append(placer(el("span", { className: "dodo" }, long >= 15 && logo("sommeil", 11)), haut, long));
+        continue;
+      }
+      const cles = R.logosDe(e), haut = Math.min(y(t), hauteur - pas), g = groupes[groupes.length - 1];
+      if (!cles.length) cles.push("lange");
+      if (g && haut < g.haut + pas) g.cles.push(...cles); else groupes.push({ haut, cles: [...cles] });
+    }
+    const places = Math.max(1, Math.floor((largeur - 34) / pas));
+    for (const g of groupes) {
+      const tri = ORDRE.filter((c) => g.cles.includes(c)), montres = tri.length > places ? tri.slice(0, Math.max(1, places - 1)) : tri;
+      piste.append(placer(el("span", { className: "evt" }, montres.map((c) => {
+        const combien = g.cles.filter((x) => x === c).length;
+        return el("span", { className: "marque" }, logo(c, taille), combien > 1 && el("sup", {}, String(combien)));
+      }), montres.length < tri.length && el("strong", { className: "plus" }, "+" + (tri.length - montres.length))), g.haut, pas));
+    }
+    const liste = vus.slice().sort(plusRecent);
+    const passe = evts.filter((e) => Date.parse(e.debut) <= +maintenant).sort(plusRecent)[0];
+    if (!vus.length) piste.append(el("span", { className: "vide" }, passe ? ["Rien depuis " + HEURES_FRISE + " h. Dernier : ", logo(R.logosDe(passe)[0] || "lange", 16), " il y a " + R.duree(+maintenant - Date.parse(passe.fin || passe.debut))] : "Rien de noté"));
+    if (!vus.length && passe) liste.push(passe);
+    const titre = HEURES_FRISE + " dernières heures : " + enfant.prenom;
+    return el("button", { type: "button", className: "frise", "aria-label": titre + ". " + (liste.map((e) => heure(e.debut) + ", " + texte(e)[0]).join(" ; ") || "Rien de noté"), disabled: !liste.length,
+      onclick: () => ouvrirDetail(vus.length ? titre : "Dernière saisie : " + enfant.prenom, el("div", {}, liste.map(ligneCourte))) }, piste);
+  }
+
+  /* Texte réservé aux lecteurs d'écran, là où l'écran montre un logo. */
+  const lu = (t) => el("span", { className: "cache" }, t);
   function carteEnfant(enfant, maintenant) {
-    const r = R.resumeEnfant(doc.evenements, enfant.id, maintenant);
+    const r = R.resumeEnfant(doc.evenements, enfant.id, maintenant), evts = siens(enfant);
     const ilYA = (iso) => R.duree(+maintenant - Date.parse(iso));
-    const corrige = enfant.datePrevue && enfant.dateNaissance && enfant.datePrevue > enfant.dateNaissance ? R.age(enfant.datePrevue, maintenant) : "";
     const plusieurs = actifs().length > 1;
     const choisi = !ecartes.has(enfant.id);
     const basculer = () => {
@@ -918,26 +976,30 @@
       const b = document.getElementById("choix-" + enfant.id);
       if (b) b.focus({ preventScroll: true });
     };
-    const identite = [badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom),
-      enfant.dateNaissance && el("span", { className: "doux" }, R.age(enfant.dateNaissance, maintenant) + (corrige ? " (corrigé : " + corrige + ")" : "")),
-      plusieurs && el("span", { className: "etat-choix" }, choisi ? "✓ Sélectionné" : "○ Non sélectionné"))];
+    const identite = [badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom)),
+      plusieurs && el("span", { className: "etat-choix" }, el("span", { "aria-hidden": "true" }, choisi ? "✓" : "○"), el("span", { className: "cache" }, choisi ? "Sélectionné" : "Non sélectionné"))];
     const parties = r.repas ? R.repasEntier(doc.evenements, r.repas) : [];
-    /* Toute la carte réagit au doigt ; le bouton sert aussi au clavier et aux lecteurs d'écran. */
+    const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant), faits = prevus.filter((x) => x.notes.length >= (x.prevu.fois || 1)).length;
+    const recent = (e) => e && +maintenant - Date.parse(e.debut) < R.JOUR;
+    /* Chaque rang existe toujours, même vide, pour que les cartes restent alignées entre elles.
+       Toute la carte réagit au doigt ; le bouton du haut sert aussi au clavier et aux lecteurs d'écran. */
     return el("article", { className: "enfant c-" + enfant.couleur + (plusieurs ? choisi ? " choisi" : " ecarte" : ""),
-      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes")) basculer(); } },
+      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes, .frise")) basculer(); } },
       plusieurs ? el("button", { type: "button", className: "qui", id: "choix-" + enfant.id, "aria-pressed": String(choisi) }, identite) : el("div", { className: "qui" }, identite),
-      el("div", { className: "pile" },
-        r.repas ? mesure("Dernier repas il y a", ilYA(r.repas.debut), texteDernier(parties)) : mesure("Dernier repas", "–"),
-        mesure("Consommé sur 24 h", texteTotal(r.total24h)),
-        r.couche ? mesure("Dernière couche il y a", ilYA(r.couche.debut)) : mesure("Dernière couche", "–"),
-        r.sommeilEnCours ? mesure("Dort depuis", ilYA(r.sommeilEnCours.debut))
-          : r.sommeil ? mesure("Réveillé depuis", ilYA(r.sommeil.fin)) : mesure("Sommeil", "–")),
-      el("div", { className: "pile sante" }, [r.temperature, r.medicament, r.soin].filter((e) => e && +maintenant - Date.parse(e.debut) < R.JOUR)
-        .map((e) => e.type === "temperature" ? mesure("Température il y a " + ilYA(e.debut), degres(e.details.valeur)) : mesure(GENRES[e.type] + " il y a", ilYA(e.debut), e.details.nom + (e.type === "medicament" ? ", " + texteDose(e.details) : "")))),
+      el("div", { className: "repas" }, el("p", {}, logo(r.repas && r.repas.type === "allaitement" ? "tetee" : "biberon", 20), lu(r.repas ? "Dernier repas il y a" : "Dernier repas"), el("strong", { className: "grand" }, r.repas ? ilYA(r.repas.debut) : "–")),
+        r.repas && el("p", { className: "doux" }, texteDernier(parties))),
+      el("div", { className: "resume" }, el("p", {}, el("span", { className: "doux" }, "24 h"), lu(" : bu"), " ", el("strong", {}, texteTotal(r.total24h))),
+        (r.sommeilEnCours || r.sommeil) && el("p", {}, logo("sommeil", 14), " ", el("span", { className: "doux" }, r.sommeilEnCours ? "dort" : "éveil"), lu(" depuis"), " ", el("strong", {}, ilYA(r.sommeilEnCours ? r.sommeilEnCours.debut : r.sommeil.fin)))),
+      el("div", { className: "resume" },
+        recent(r.temperature) && el("p", {}, logo("temperature", 14), " ", el("strong", {}, degres(r.temperature.details.valeur)), " ", lu("il y a "), el("span", { className: "doux" }, ilYA(r.temperature.debut))),
+        recent(r.medicament) && el("p", {}, logo("medicament", 14), " ", el("strong", {}, r.medicament.details.nom + ", " + texteDose(r.medicament.details)), " ", el("span", { className: "doux" }, "il y a " + ilYA(r.medicament.debut)))),
+      frise(enfant, evts, maintenant),
+      /* Sous la frise, ce qui vient ensuite : les habitudes en attente. */
+      el("div", { className: "remarques" }, R.attentes(evts, enfant, maintenant).map((h) => el("p", { className: "remarque" }, logo(LOGOS_GENRE[h.prevoir][0], 16), el("span", {}, nomHabitude(h))))),
       el("div", { className: "gestes" },
-        bouton(texteFiche(enfant, maintenant), () => { fiche = enfant.id; aller("fiche")(); }),
         r.repas && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
-        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours))));
+        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours)),
+        el("button", { type: "button", className: "bouton", "aria-label": "Fiche du jour : " + enfant.prenom + (prevus.length ? ", soins notés : " + faits + "/" + prevus.length : ""), onclick: () => { fiche = enfant.id; aller("fiche")(); } }, "Fiche", prevus.length > 0 && el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length))));
   }
 
   function rappelSauvegarde(maintenant) {
@@ -959,8 +1021,7 @@
     const maintenant = new Date();
     return [entete("Aujourd'hui", lien("Historique", aller("historique")), lien("Réglages", aller("reglages"))),
       el("div", { className: "pile" }, rappelRetrait(), blocInstaller(true), rappelSauvegarde(maintenant),
-        actifs().length > 1 && el("p", { className: "doux" }, "Touche une carte pour choisir pour qui tu notes."),
-        el("div", { className: "enfants" }, actifs().map((e) => carteEnfant(e, maintenant))))];
+        el("div", { className: "enfants n" + colonnesAccueil() }, actifs().map((e) => carteEnfant(e, maintenant))))];
   }
 
   const corriger = (e) => ouvrirSaisie(R.estRepas(e) ? "repas" : e.type === "medicament" ? "soin" : e.type, e);
@@ -1310,7 +1371,7 @@
       el("div", { className: "champ" }, el("span", {}, "Qui est cette personne pour les enfants ? (facultatif)"), el("div", { className: "puces" }, puces)),
       champ("Ou avec tes mots", qualite), admin.noeud,
       el("p", { className: "doux" }, "Sans cet accès, la personne note et corrige les saisies, et consulte l'historique. Elle ne change ni les enfants, ni les responsables, ni les soins prévus, ni les sauvegardes."), allaite.noeud,
-      el("p", { className: "doux" }, "Sur l'appareil de cette personne, « Oui » propose la tétée d'abord et « Non » le biberon d'abord. L'autre choix reste possible.")), async () => {
+      el("p", { className: "doux" }, "Sur l'appareil de cette personne, « Oui » choisit d'avance la tétée et « Non » le biberon. L'autre bouton reste à côté.")), async () => {
       if (!nom.value.trim()) throw new Error("Indique un nom.");
       const role = admin.lire() === "oui" ? "admin" : "edition";
       if (role !== "admin" && !R.admins(doc).some((x) => x.id !== p.id)) throw new Error("Il faut au moins un responsable avec l'accès admin.");
@@ -1482,6 +1543,37 @@
         ...(acces && !ferme ? blocsAdmin() : []))];
   }
 
+  /* Habitudes : rangées dans la fiche de chaque enfant, affichées ici une seule fois avec les prénoms. */
+  const habitudesDe = (enfant) => enfant.habitudes || [];
+  function changerHabitude(avant, apres, choisis) {
+    const objets = actifs().map((e) => {
+      const autres = habitudesDe(e).filter((h) => !(avant && R.memeHabitude(h, avant)) && !(apres && R.memeHabitude(h, apres)));
+      return reviser(doc.enfants.find((x) => x.id === e.id), { habitudes: apres && choisis.includes(e.id) ? [...autres, apres] : autres });
+    });
+    return appliquer(objets.map((objet) => ({ collection: "enfants", objet })));
+  }
+  function ouvrirHabitude(h) {
+    const mots = R.HABITUDES.map((g) => [g, PREVOIR[g]]);
+    const apres = choix("Après", mots, h ? h.apres : "sommeil"), prevoir = choix("Prévoir", mots, h ? h.prevoir : "repas");
+    const qui = actifs().map((e) => ({ id: e.id, c: coche(e.prenom, !h || habitudesDe(e).some((x) => R.memeHabitude(x, h))) }));
+    ouvrir(h ? "Modifier l'habitude" : "Ajouter une habitude", el("div", { className: "pile" }, apres.noeud, prevoir.noeud, el("div", { role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), qui.map((q) => q.c.noeud))), async () => {
+      const n = { apres: apres.lire(), prevoir: prevoir.lire() }, choisis = qui.filter((q) => q.c.lire()).map((q) => q.id);
+      if (!R.habitudeValide(n)) throw new Error("Choisis deux choses différentes.");
+      if (!choisis.length) throw new Error("Choisis au moins un enfant.");
+      await changerHabitude(h, n, choisis);
+    }, { supprimer: h && (() => changerHabitude(h, null, [])) });
+  }
+  function blocHabitudes() {
+    const liste = [];
+    for (const e of actifs()) for (const h of habitudesDe(e)) if (!liste.some((x) => R.memeHabitude(x, h))) liste.push(h);
+    const proposees = [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => !liste.some((h) => R.memeHabitude(h, p)));
+    return actifs().length > 0 && el("section", { className: "bloc" }, el("h2", {}, "Vos habitudes"),
+      el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. La remarque s'efface dès que c'est noté, ou après 3 heures. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
+      liste.map((h) => el("button", { type: "button", className: "lien", onclick: () => ouvrirHabitude(h) }, nomHabitude(h) + " (" + actifs().filter((e) => habitudesDe(e).some((x) => R.memeHabitude(x, h))).map((e) => e.prenom).join(", ") + ")")),
+      proposees.map((p) => bouton("Activer : " + nomHabitude(p).toLowerCase(), () => essayer(() => changerHabitude(null, p, actifs().map((e) => e.id))))),
+      bouton("Ajouter une habitude", () => ouvrirHabitude()));
+  }
+
   function blocsAdmin() {
     return [
         el("section", { className: "bloc" }, el("h2", {}, "Enfants"),
@@ -1497,6 +1589,7 @@
           doc.soins.filter((m) => !m.suivi.supprimeLe).sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map((m) =>
             el("button", { type: "button", className: "lien", onclick: () => ouvrirSoin(m) }, logo(m.genre, 18), " " + m.nom + (m.enfantId === null ? " (pour tous)" : " (pour " + enfantDe(m.enfantId).prenom + ")"))),
           bouton("Ajouter un soin ou un médicament", () => ouvrirSoin())),
+        blocHabitudes(),
         el("section", { className: "bloc" }, el("h2", {}, "Sauvegarde"),
           el("p", { className: "doux" }, meta.derniereSauvegarde ? "Dernière sauvegarde : " + new Date(meta.derniereSauvegarde).toLocaleString("fr-BE", { dateStyle: "long", timeStyle: "short" }) : "Aucune sauvegarde pour l'instant."),
           el("p", { className: "doux" }, "Le fichier contient des données de santé et n'est pas chiffré : range-le dans un endroit privé."),
@@ -1599,7 +1692,7 @@
     barre.hidden = !accueil;
     const choisis = selection().map((e) => e.prenom);
     pourQui.hidden = actifs().length < 2;
-    pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Personne n'est sélectionné : touche une carte, ou choisis dans le menu.";
+    pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Personne n'est sélectionné : touche un prénom, ou choisis dans le menu.";
   }
 
   async function recharger() {
@@ -1619,8 +1712,10 @@
   }
 
   async function demarrer() {
-    barre.append(pourQui, el("div", { className: "rang" }, bouton("+ Repas", () => ouvrirSaisie("repas"), "principal"), bouton("+ Couche", () => ouvrirSaisie("couche")), bouton("+ Sommeil", () => ouvrirSaisie("sommeil"))),
-      el("div", { className: "rang second" }, bouton("+\u00a0Température", () => ouvrirSaisie("temperature")), bouton("+ Soin, médicament", () => ouvrirSaisie("soin")), bouton("+\u00a0Loisir", () => ouvrirSaisie("loisir"))));
+    /* Le même logo que dans l'historique et la frise, avec un mot court. Le nom complet reste lu à voix haute. */
+    barre.append(pourQui, el("div", { className: "rang" }, [["repas", "Repas"], ["couche", "Couche"], ["sommeil", "Sommeil"], ["temperature", "Temp.", "Température"], ["soin", "Soin", "Soin, médicament"], ["loisir", "Loisir"]]
+      .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "aria-label": "+ " + (nom || mot), onclick: () => ouvrirSaisie(genre) },
+        el("span", { className: "logos" }, LOGOS_GENRE[genre].map((c) => logo(c, LOGOS_GENRE[genre].length > 1 ? 21 : 27))), el("span", {}, mot)))));
     try {
       if (!(await recharger())) {
         const neuf = R.documentVide(new Date());

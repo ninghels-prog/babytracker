@@ -2,7 +2,7 @@
    Changer VERSION à chaque publication : c'est ce qui déclenche la mise à jour.
    Les données des enfants ne passent jamais par ici. */
 const PREFIXE = "babytracker-multi-";
-const VERSION = PREFIXE + "0.16.0";
+const VERSION = PREFIXE + "0.17.0";
 const FICHIERS = ["./", "index.html", "style.css", "js/ambiance.js", "js/regles.js", "js/installation.js", "js/verrou.js", "js/stockage.js", "js/app.js", "manifest.webmanifest",
   "icons/icone-180.png", "icons/icone-192.png", "icons/icone-512.png", "icons/icone-512-masque.png"];
 

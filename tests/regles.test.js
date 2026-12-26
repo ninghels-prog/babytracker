@@ -152,6 +152,11 @@ test("rot : oui, non ou non noté", () => {
   for (const r of [true, "", "peut-être"]) assert.ok(b(r));
 });
 
+test("type de repas choisi d'avance : seulement par un réglage", () => {
+  const p = (a, b) => R.repasRegle({ allaite: a }, b);
+  assert.deepEqual([p(null, null), p(true, null), p(null, true), p(null, false), p(false, true)], [null, null, "allaitement", "biberon", "biberon"]);
+});
+
 test("repas proposé : enfant, puis appareil, puis dernier repas", () => {
   const p = (allaite, qui, repas, biberon) => { const r = R.repasPropose({ allaite }, qui, repas, biberon); return r.type + "/" + r.lait; };
   const art = bib("a", "lea", 1, 100, 100); art.details.lait = "artificiel";
@@ -332,4 +337,22 @@ test("lait par défaut de la fiche enfant, sein choisi sans durée", () => {
   const t = tetee("t", "lea", 1); t.details = { seinGauche: true, seinDroit: false, minGauche: null, minDroite: null, regurgite: false };
   assert.equal(R.erreurEvenement(t), null);
   t.details.seinGauche = "oui"; assert.ok(R.erreurEvenement(t));
+});
+
+test("habitudes : la remarque attend, puis s'efface", () => {
+  const N = new Date(2026, 11, 26, 12), a = (min) => R.versIso(new Date(+N - min * 60000));
+  const ev = (type, deb, fin, d) => ({ id: type + deb, enfantId: "lea", type, debut: a(deb), fin: fin === undefined ? null : a(fin), details: Object.assign({ regurgite: false }, d), note: "", suivi: { supprimeLe: null } });
+  const lea = { id: "lea", habitudes: [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }] };
+  const n = (...l) => R.attentes(l, lea, N).map((h) => h.prevoir).join();
+  assert.equal(n(), "");
+  assert.equal(n(ev("sommeil", 90, 20)), "repas");
+  assert.equal(n(ev("sommeil", 90)), "", "encore endormi");
+  assert.equal(n(ev("sommeil", 90, 20), ev("biberon", 10)), "", "repas noté");
+  assert.equal(n(ev("sommeil", 90, 20), ev("biberon", 100)), "repas", "repas d'avant le dodo");
+  assert.equal(n(ev("sommeil", 300, 181)), "", "plus de trois heures");
+  assert.equal(n(ev("loisir", 30, undefined, { minutes: 20 })), "sommeil");
+  assert.equal(n(ev("loisir", 10, undefined, { minutes: 20 })), "", "jeu en cours");
+  assert.equal(n(ev("loisir", 30, undefined, { minutes: null }), ev("sommeil", 40)), "", "dort déjà");
+  assert.deepEqual(R.attentes([ev("sommeil", 90, 20)], { id: "lea" }, N), []);
+  for (const h of [null, { apres: "repas", prevoir: "repas" }, { apres: "x", prevoir: "repas" }]) assert.equal(R.habitudeValide(h), false);
 });
