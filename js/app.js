@@ -631,7 +631,8 @@
     repas: { titre: "Repas", details: detailsRepas },
     couche: { titre: "Couche", details: detailsCouche },
     sommeil: { titre: "Sommeil", details: detailsSommeil },
-    /* « sensible » : personne n'est coché d'office, sauf si un seul enfant est choisi sur l'accueil. */
+    /* « sensible » : personne n'est coché d'office tant que tous les enfants sont choisis, car c'est l'état de départ de l'accueil.
+       Dès qu'on en a écarté un, le choix est volontaire et il est repris. */
     temperature: { titre: "Température", details: detailsTemperature, sensible: true },
     loisir: { titre: "Loisir", commun: detailsLoisir },
     soin: { titre: "Soin ou médicament", details: detailsSoin, sensible: true,
@@ -654,7 +655,7 @@
     const blocs = enfants.map((enfant) => {
       const dort = genre === "sommeil" && !existant && !!R.resumeEnfant(doc.evenements, enfant.id, ouvertA).sommeilEnCours;
       const details = commun || s.details(enfant, existant, deplie, prerempli);
-      const choisi = el("input", { type: "checkbox", checked: !dort && (seul || !ecartes.has(enfant.id) && (!s.sensible || selection().length === 1)), disabled: dort });
+      const choisi = el("input", { type: "checkbox", checked: !dort && (seul || !ecartes.has(enfant.id) && (!s.sensible || selection().length < actifs().length)), disabled: dort });
       const note = el("input", { type: "text", maxLength: 300, autocomplete: "off", value: existant ? details.note ?? existant.note : "" });
       const bloc = { enfant, details, note, choisi: () => choisi.checked };
       const copier = !existant && !seul && details.copierVers && lien("Copier vers les autres", () => {
@@ -833,7 +834,9 @@
     const evts = siens(enfant);
     const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
     const debutJour = R.decalerJour(maintenant, 0);
-    const duJour = evts.filter((e) => Date.parse(e.fin || e.debut) >= +debutJour || e.type === "sommeil" && !e.fin).sort(plusRecent);
+    /* Juste après minuit, les dernières heures de la veille restent dans la liste : on doit pouvoir corriger ce que montre l'accueil. */
+    const depuis = Math.min(+debutJour, +maintenant - HEURES_FRISE * 3600000);
+    const duJour = evts.filter((e) => Date.parse(e.fin || e.debut) >= depuis || e.type === "sommeil" && !e.fin).sort(plusRecent);
     const b = R.bilanJour(evts, maintenant, maintenant);
     return [entete("Fiche du jour", lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
@@ -854,9 +857,9 @@
           prevus.length > 0 && el("p", { className: "doux" }, "« Non noté » ne veut pas dire « non fait »." + (estAdmin() ? " Touche un nom pour modifier ce qui est prévu." : ""))),
         blocLait(enfant, evts),
         el("section", { className: "bloc" }, el("h2", {}, "Depuis minuit"), ORDRE.some((c) => b[c]) ? remplir(ORDRE, b, 9999, 1, 20) : el("p", { className: "doux" }, "Rien de noté aujourd'hui.")),
-        duJour.length > 0 && el("section", { className: "bloc ramasse" }, el("h2", {}, "Saisies du jour"),
+        duJour.length > 0 && el("section", { className: "bloc ramasse" }, el("h2", {}, depuis < +debutJour ? "Dernières saisies" : "Saisies du jour"),
           (ficheEntiere ? duJour : duJour.slice(0, 6)).map(ligneCourte),
-          !ficheEntiere && duJour.length > 6 && lien("Voir les " + duJour.length + " saisies du jour", () => { ficheEntiere = true; afficher(); })),
+          !ficheEntiere && duJour.length > 6 && lien("Voir les " + duJour.length + " saisies", () => { ficheEntiere = true; afficher(); })),
         lien("Historique de " + enfant.prenom, () => { mode = "liste"; aller("historique")(); horsVue = new Set(doc.enfants.filter((e) => e.id !== enfant.id).map((e) => e.id)); afficher(); }))];
   }
 
@@ -937,10 +940,10 @@
   const HEURES_FRISE = 6;
   const colonnesAccueil = () => { const n = actifs().length; return n <= 3 ? Math.max(1, n) : 2; };
 
-  /* Frise des dernières heures : le temps descend, « maintenant » est en bas. Un appui ouvre la liste, où chaque saisie se corrige. */
+  /* Frise des dernières heures : le temps descend, « maintenant » est en bas. Ce n'est qu'un aperçu : les saisies se corrigent depuis la fiche. */
   function frise(enfant, evts, maintenant) {
     const de = +maintenant - HEURES_FRISE * 3600000;
-    const hauteur = Math.round(Math.min(240, Math.max(130, innerHeight * 0.25))), taille = 17, pas = taille + 2;
+    const hauteur = Math.round(Math.min(240, Math.max(110, innerHeight * (innerHeight < 700 ? 0.2 : 0.25)))), taille = 17, pas = taille + 2;
     const n = colonnesAccueil();
     const largeur = (Math.min(760, document.documentElement.clientWidth) - 32 - 8 * (n - 1)) / n - 18;
     const y = (t) => (Math.max(t, de) - de) / (+maintenant - de) * hauteur;
@@ -976,10 +979,8 @@
     const liste = vus.slice().sort(plusRecent);
     const passe = evts.filter((e) => Date.parse(e.debut) <= +maintenant).sort(plusRecent)[0];
     if (!vus.length) piste.append(el("span", { className: "vide" }, passe ? ["Rien depuis " + HEURES_FRISE + " h. Dernier : ", logo(R.logosDe(passe)[0] || "lange", 16), " il y a " + R.duree(+maintenant - Date.parse(passe.fin || passe.debut))] : "Rien de noté"));
-    if (!vus.length && passe) liste.push(passe);
     const titre = HEURES_FRISE + " dernières heures : " + enfant.prenom;
-    return el("button", { type: "button", className: "frise", "aria-label": titre + ". " + (liste.map((e) => heure(e.debut) + ", " + texte(e)[0]).join(" ; ") || "Rien de noté"), disabled: !liste.length,
-      onclick: () => ouvrirDetail(vus.length ? titre : "Dernière saisie : " + enfant.prenom, el("div", {}, liste.map(ligneCourte))) }, piste);
+    return el("div", { className: "frise", role: "img", "aria-label": titre + ". " + (liste.map((e) => heure(e.debut) + ", " + texte(e)[0]).join(" ; ") || "Rien de noté") }, piste);
   }
 
   /* Texte réservé aux lecteurs d'écran, là où l'écran montre un logo. */
@@ -996,14 +997,14 @@
       if (b) b.focus({ preventScroll: true });
     };
     const identite = [badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom)),
-      plusieurs && el("span", { className: "etat-choix" }, el("span", { "aria-hidden": "true" }, choisi ? "✓" : "○"), el("span", { className: "cache" }, choisi ? "Sélectionné" : "Non sélectionné"))];
+      plusieurs && el("span", { className: "etat-choix" }, el("span", { className: "rond", "aria-hidden": "true" }, choisi ? "✓" : ""), el("span", { className: "cache" }, choisi ? "Sélectionné" : "Non sélectionné"))];
     const parties = r.repas ? R.repasEntier(doc.evenements, r.repas) : [];
     const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant), faits = prevus.filter((x) => x.notes.length >= (x.prevu.fois || 1)).length;
     const recent = (e) => e && +maintenant - Date.parse(e.debut) < R.JOUR;
     /* Chaque rang existe toujours, même vide, pour que les cartes restent alignées entre elles.
        Toute la carte réagit au doigt ; le bouton du haut sert aussi au clavier et aux lecteurs d'écran. */
     return el("article", { className: "enfant c-" + enfant.couleur + (plusieurs ? choisi ? " choisi" : " ecarte" : ""),
-      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes, .frise")) basculer(); } },
+      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes")) basculer(); } },
       plusieurs ? el("button", { type: "button", className: "qui", id: "choix-" + enfant.id, "aria-pressed": String(choisi) }, identite) : el("div", { className: "qui" }, identite),
       el("div", { className: "repas" }, el("p", {}, logo(r.repas && r.repas.type === "allaitement" ? "tetee" : "biberon", 20), lu(r.repas ? "Dernier repas il y a" : "Dernier repas"), el("strong", { className: "grand" }, r.repas ? ilYA(r.repas.debut) : "–")),
         r.repas && el("p", { className: "doux" + (parties.some(aLireEnEntier) ? " entier" : "") }, texteDernier(parties))),
@@ -1016,9 +1017,9 @@
       /* Sous la frise, ce qui vient ensuite : les habitudes en attente. */
       el("div", { className: "remarques" }, R.attentes(evts, enfant, maintenant).map((h) => el("p", { className: "remarque" }, logo(LOGOS_GENRE[h.prevoir][0], 16), el("span", {}, nomHabitude(h))))),
       el("div", { className: "gestes" },
+        el("button", { type: "button", className: "bouton", "aria-label": "Voir la fiche : " + enfant.prenom + (prevus.length ? ", soins notés : " + faits + "/" + prevus.length : ""), onclick: () => { fiche = enfant.id; aller("fiche")(); } }, "Voir la fiche", prevus.length > 0 && el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
         r.repas && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
-        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours)),
-        el("button", { type: "button", className: "bouton", "aria-label": "Fiche du jour : " + enfant.prenom + (prevus.length ? ", soins notés : " + faits + "/" + prevus.length : ""), onclick: () => { fiche = enfant.id; aller("fiche")(); } }, "Fiche", prevus.length > 0 && el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length))));
+        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours))));
   }
 
   function rappelSauvegarde(maintenant) {
@@ -1806,7 +1807,7 @@
     barre.hidden = !accueil && vue !== "fiche";
     const choisis = (vue === "fiche" ? [enfantDe(fiche)] : selection()).map((e) => e.prenom);
     pourQui.hidden = actifs().length < 2;
-    pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Personne n'est sélectionné : touche un prénom, ou choisis dans le menu.";
+    pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Aucun enfant choisi : touche une carte.";
   }
 
   async function recharger() {
