@@ -483,7 +483,23 @@
     const puces = R.ACTIVITES.map((a) => el("button", { type: "button", className: "puce-logo", onclick: () => { activite = a; suivre(); if (a === "autre") nom.focus(); } }, logo(a, 24), LOGOS[a][0]));
     const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: d.nom || "" });
     const zoneNom = champ("Quelle activité ?", nom);
-    const minutes = nombre("Durée en minutes (facultatif)", d.minutes ?? null, 5);
+    /* Jauge de 0 à 3 h. Le nombre, au-dessous, accepte la minute exacte et les durées plus longues. */
+    const minutes = nombre("Durée en minutes (facultatif)", d.minutes ?? null, 5, () => montrerDuree(), true);
+    const duree = el("strong", {}), effacer = lien("Effacer", () => { minutes.ecrire(null); montrerDuree(); });
+    const curseur = minutes.noeud.querySelector(".curseur");
+    const montrerDuree = () => {
+      const m = minutes.lire();
+      minutes.echelle({ pas: 5, max: 180 });
+      const lu = m ? R.duree(m * 60000) : m === null || m === 0 ? "Non notée" : "À vérifier";
+      duree.textContent = lu;
+      curseur.setAttribute("aria-valuetext", lu);
+      curseur.classList.toggle("vide", !m);
+      effacer.hidden = !m;
+    };
+    montrerDuree();
+    minutes.noeud.classList.add("duree");
+    curseur.after(el("div", { className: "reperes", "aria-hidden": "true" }, ["0", "1 h", "2 h", "3 h"].map((t) => el("span", {}, t))));
+    minutes.noeud.firstChild.after(el("div", { className: "etat" }, duree, effacer));
     const zoneAvis = el("div", { role: "status" });
     const suivre = () => {
       puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.ACTIVITES[i] === activite)));
@@ -494,7 +510,7 @@
     return {
       noeud: el("div", { className: "pile" }, el("div", { className: "champ" }, el("span", {}, "Activité"), el("div", { className: "legende" }, puces)), zoneNom, zoneAvis, minutes.noeud),
       pour: (choisis) => { enfants = choisis; suivre(); },
-      lire: () => ({ type: "loisir", details: { activite, nom: activite === "autre" ? nom.value.trim() : null, minutes: minutes.lire() } })
+      lire: () => ({ type: "loisir", details: { activite, nom: activite === "autre" ? nom.value.trim() : null, minutes: minutes.lire() || null } })
     };
   }
 
