@@ -189,11 +189,13 @@
 
   function mlBus(prepare, reste) { return prepare - reste; }
 
+  /* Du plus récent au plus ancien. Pour la même minute, le dernier noté passe devant : la base rend les saisies dans un ordre au hasard. */
+  const plusRecent = (a, b) => debut(b) - debut(a) || Date.parse(b.suivi.creeLe) - Date.parse(a.suivi.creeLe) || (a.rangRepas || 0) - (b.rangRepas || 0);
   function dernier(evenements, enfantId, filtre) {
     let trouve = null;
     for (const e of evenements) {
       if (e.enfantId !== enfantId || e.suivi.supprimeLe || !filtre(e)) continue;
-      if (!trouve || debut(e) > debut(trouve)) trouve = e;
+      if (!trouve || plusRecent(e, trouve) < 0) trouve = e;
     }
     return trouve;
   }
@@ -516,5 +518,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, totalTetee };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, totalTetee, plusRecent };
 });

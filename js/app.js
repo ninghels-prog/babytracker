@@ -355,14 +355,18 @@
       const c = el("input", { type: "checkbox", checked: !!(choisi || min), onchange: () => { if (!c.checked) { temps.ecrire(null); qualite.ecrire(""); } montrer(); suivre(); } });
       const temps = jaugeMinutes("Durée, " + nom.toLowerCase() + " (min, facultatif)", min ?? null, { pas: 1, max: 45, reperes: ["0", "15", "30", "45 min"] }, suivre);
       const qualite = choix("Tétée, " + nom.toLowerCase() + " (facultatif)", [["", "Non noté"], ...R.QUALITES.map((q) => [q, q[0].toUpperCase() + q.slice(1)])], note || "", suivre);
+      /* Sous chaque sein la place est étroite : le nom du côté n'est pas répété à l'écran, mais il reste lu à voix haute. */
+      qualite.noeud.setAttribute("aria-label", "Tétée, " + nom.toLowerCase() + " (facultatif)");
+      qualite.noeud.firstChild.textContent = "Tétée";
+      temps.noeud.firstChild.textContent = "Durée";
       const zone = el("div", { className: "pile un-sein" }, qualite.noeud, temps.noeud);
-      const montrer = () => { zone.hidden = !c.checked; };
+      const montrer = () => { zone.style.visibility = c.checked ? "visible" : "hidden"; };
       montrer();
       return { bouton: el("label", {}, c, el("span", {}, nom)), zone, choisi: () => c.checked, lire: temps.lire, qualite: () => qualite.lire() || null,
         copier(o) { c.checked = o.choisi(); temps.ecrire(o.lire()); qualite.ecrire(o.qualite() || ""); montrer(); } };
     };
     const gauche = cote("Sein gauche", t.seinGauche, t.minGauche, t.qualiteGauche), droite = cote("Sein droit", t.seinDroit, t.minDroite, t.qualiteDroite);
-    const total = el("p", { className: "total-tetee", role: "status" });
+    const minutes = el("strong", {}), total = el("p", { className: "total-tetee", role: "status" }, el("span", { className: "doux" }, "Total"), " ", minutes);
     /* Jusqu'à 0.20.0, une seule jauge valait pour toute la tétée : elle ne sert plus qu'à relire et corriger ces saisies. */
     const ressenti = jauge("A tété, pour toute la tétée (ancienne jauge)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: suivre });
     /* Une ancienne tétée notée sans aucun détail reste valable. */
@@ -377,9 +381,11 @@
     const zoneDeux = el("div", { className: "pile second-biberon" }, el("strong", {}, "Second biberon"), deux.choixDuLait, deux.noeud, moinsSecond);
     const graduation = el("p", { className: "doux" }, "La graduation suit la taille des biberons selon l'âge. Ce n'est pas une quantité conseillée.");
     const fB = el("div", { className: "pile partie", role: "group", "aria-label": "Biberon" }, sansTetee && el("strong", {}, "Biberon"), un.choixDuLait, rappel, un.noeud, plusSecond, zoneDeux, graduation);
+    const infosSeins = el("div", { className: "infos-seins" }, gauche.zone, droite.zone, el("p", { className: "doux" }, "Facultatif : laisse « Non noté » si tu ne sais pas."));
     const fT = el("div", { className: "pile partie", role: "group", "aria-label": "Tétée" },
-      el("div", { className: "avec-biberon" }, dessinTetee(), el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, droite.bouton)),
-      gauche.zone, droite.zone, total, ressenti.lire() !== null && ressenti.noeud);
+      /* Le sein gauche à gauche, le droit à droite, le dessin et le total au milieu. */
+      el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, el("div", {}, dessinTetee(), total), droite.bouton),
+      infosSeins, ressenti.lire() !== null && ressenti.noeud);
     /* Toucher un type ne garde que lui. « Ajouter aussi » affiche l'autre en plus. */
     const garder = (b) => () => { avecBiberon = b; avecTetee = !b; actualiser(); };
     const boutonB = el("button", { type: "button", className: "puce-logo", onclick: garder(true) }, logo("biberon", 30), "Biberon");
@@ -395,8 +401,10 @@
       fB.hidden = !avecBiberon;
       fT.hidden = !avecTetee;
       const somme = R.totalTetee({ minGauche: gauche.lire(), minDroite: droite.lire() });
-      total.hidden = !somme;
-      total.textContent = somme ? "Total des deux seins : " + R.duree(somme * 60000) : "";
+      /* Le total garde sa place dès que les deux seins sont choisis : rien ne bouge sous le doigt pendant le réglage. */
+      total.hidden = !gauche.choisi() || !droite.choisi();
+      minutes.textContent = somme ? R.duree(somme * 60000) : "–";
+      infosSeins.hidden = !gauche.choisi() && !droite.choisi();
       suite.hidden = !avecBiberon && !avecTetee;
       aussi.hidden = sansTetee || avecBiberon === avecTetee;
       aussi.textContent = avecBiberon ? "Ajouter aussi une tétée" : "Ajouter aussi un biberon";
@@ -1285,7 +1293,7 @@
   }
 
   /* À la même minute, la dernière saisie notée passe devant ; les parties d'un repas restent dans leur ordre. */
-  const plusRecent = (a, b) => Date.parse(b.debut) - Date.parse(a.debut) || Date.parse(b.suivi.creeLe) - Date.parse(a.suivi.creeLe) || (a.rangRepas || 0) - (b.rangRepas || 0);
+  const plusRecent = R.plusRecent;
 
   /* Saisies rangées par jour, les plus récentes d'abord : [["2026-12-26", [...]], ...]. */
   function parJours(evts) {

@@ -390,3 +390,10 @@ test("tétée : une appréciation par sein, et un total seulement si les deux du
   assert.equal(R.totalTetee(t.details), 17);
   t.details.qualiteDroite = "parfaite"; assert.ok(R.erreurEvenement(t));
 });
+
+test("dernier : pour la même minute, le dernier noté, quel que soit l'ordre de la base", () => {
+  const a = bib("a", "lea", 1, 90, 90), b = bib("b", "lea", 1, 60, 60);
+  a.suivi = Object.assign({}, a.suivi, { creeLe: "2026-01-01T10:00:05+01:00" });
+  b.suivi = Object.assign({}, b.suivi, { creeLe: "2026-01-01T10:00:40+01:00" });
+  for (const l of [[a, b], [b, a]]) assert.equal(R.dernier(l, "lea", R.estRepas).id, "b");
+});

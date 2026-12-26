@@ -223,10 +223,14 @@ summary::-webkit-details-marker { display: none; }
   .avec-biberon .pas input { padding: 4px 0; }
 }
 .exclusif:has(input:checked) input:not(:checked) + span { opacity: .5; background: var(--trait); }
-.seins { flex-direction: column; }
-.un-sein { gap: 8px; padding-top: 10px; border-top: 1px solid var(--trait); }
-.un-sein .choix { flex-wrap: nowrap; gap: 4px; } .un-sein .choix label { min-width: 0; } .un-sein .choix label > span { padding: 4px 2px; font-size: clamp(.76rem, 3.6vw, 1rem); }
-.total-tetee { font-weight: 600; }
+.seins { display: grid; grid-template-columns: minmax(0, 1fr) clamp(64px, 22vw, 96px) minmax(0, 1fr); gap: 8px; align-items: center; }
+.seins label > span { min-height: 60px; padding: 4px; }
+.infos-seins { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; } .infos-seins > .doux { grid-column: 1 / -1; font-size: .82rem; }
+.un-sein { gap: 8px; min-width: 0; }  .un-sein legend { margin-bottom: 4px; } .un-sein .etat { gap: 4px; } .un-sein .etat strong { white-space: nowrap; } .un-sein .etat .lien { padding-inline: 2px; font-size: .92rem; }
+.un-sein .choix { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } .un-sein .choix label > span { padding: 4px 2px; font-size: clamp(.76rem, 3.4vw, 1rem); }
+.un-sein .pas { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; } .un-sein .pas input { padding: 4px 0; } .un-sein .reperes { padding: 0 4px; font-size: .74rem; }
+.total-tetee { text-align: center; font-variant-numeric: tabular-nums; } .total-tetee .doux { font-size: .82rem; } .total-tetee strong { white-space: nowrap; }
+@media (max-width: 359px) { .infos-seins { column-gap: 10px; } .un-sein .choix { grid-template-columns: 1fr; } .un-sein .pas { grid-template-columns: 1fr 1fr; } .un-sein .pas input { grid-row: 1; grid-column: 1 / -1; } }
 .choix input:disabled { cursor: not-allowed; }
 .choix input:disabled + span { opacity: .4; background: var(--trait); text-decoration: line-through; }
 .peau .neutre { fill: #a9adb2; }

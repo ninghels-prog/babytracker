@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.21.0
+# BabyTracker Multi, version 0.22.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.

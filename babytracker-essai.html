@@ -235,10 +235,14 @@ summary::-webkit-details-marker { display: none; }
   .avec-biberon .pas input { padding: 4px 0; }
 }
 .exclusif:has(input:checked) input:not(:checked) + span { opacity: .5; background: var(--trait); }
-.seins { flex-direction: column; }
-.un-sein { gap: 8px; padding-top: 10px; border-top: 1px solid var(--trait); }
-.un-sein .choix { flex-wrap: nowrap; gap: 4px; } .un-sein .choix label { min-width: 0; } .un-sein .choix label > span { padding: 4px 2px; font-size: clamp(.76rem, 3.6vw, 1rem); }
-.total-tetee { font-weight: 600; }
+.seins { display: grid; grid-template-columns: minmax(0, 1fr) clamp(64px, 22vw, 96px) minmax(0, 1fr); gap: 8px; align-items: center; }
+.seins label > span { min-height: 60px; padding: 4px; }
+.infos-seins { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; } .infos-seins > .doux { grid-column: 1 / -1; font-size: .82rem; }
+.un-sein { gap: 8px; min-width: 0; }  .un-sein legend { margin-bottom: 4px; } .un-sein .etat { gap: 4px; } .un-sein .etat strong { white-space: nowrap; } .un-sein .etat .lien { padding-inline: 2px; font-size: .92rem; }
+.un-sein .choix { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } .un-sein .choix label > span { padding: 4px 2px; font-size: clamp(.76rem, 3.4vw, 1rem); }
+.un-sein .pas { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; } .un-sein .pas input { padding: 4px 0; } .un-sein .reperes { padding: 0 4px; font-size: .74rem; }
+.total-tetee { text-align: center; font-variant-numeric: tabular-nums; } .total-tetee .doux { font-size: .82rem; } .total-tetee strong { white-space: nowrap; }
+@media (max-width: 359px) { .infos-seins { column-gap: 10px; } .un-sein .choix { grid-template-columns: 1fr; } .un-sein .pas { grid-template-columns: 1fr 1fr; } .un-sein .pas input { grid-row: 1; grid-column: 1 / -1; } }
 .choix input:disabled { cursor: not-allowed; }
 .choix input:disabled + span { opacity: .4; background: var(--trait); text-decoration: line-through; }
 .peau .neutre { fill: #a9adb2; }
@@ -656,11 +660,13 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   function mlBus(prepare, reste) { return prepare - reste; }
 
+  /* Du plus récent au plus ancien. Pour la même minute, le dernier noté passe devant : la base rend les saisies dans un ordre au hasard. */
+  const plusRecent = (a, b) => debut(b) - debut(a) || Date.parse(b.suivi.creeLe) - Date.parse(a.suivi.creeLe) || (a.rangRepas || 0) - (b.rangRepas || 0);
   function dernier(evenements, enfantId, filtre) {
     let trouve = null;
     for (const e of evenements) {
       if (e.enfantId !== enfantId || e.suivi.supprimeLe || !filtre(e)) continue;
-      if (!trouve || debut(e) > debut(trouve)) trouve = e;
+      if (!trouve || plusRecent(e, trouve) < 0) trouve = e;
     }
     return trouve;
   }
@@ -983,7 +989,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, totalTetee };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, totalTetee, plusRecent };
 });
 </script>
 <script>
@@ -1033,7 +1039,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.21.0";
+  const VERSION = "0.22.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -1576,14 +1582,18 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       const c = el("input", { type: "checkbox", checked: !!(choisi || min), onchange: () => { if (!c.checked) { temps.ecrire(null); qualite.ecrire(""); } montrer(); suivre(); } });
       const temps = jaugeMinutes("Durée, " + nom.toLowerCase() + " (min, facultatif)", min ?? null, { pas: 1, max: 45, reperes: ["0", "15", "30", "45 min"] }, suivre);
       const qualite = choix("Tétée, " + nom.toLowerCase() + " (facultatif)", [["", "Non noté"], ...R.QUALITES.map((q) => [q, q[0].toUpperCase() + q.slice(1)])], note || "", suivre);
+      /* Sous chaque sein la place est étroite : le nom du côté n'est pas répété à l'écran, mais il reste lu à voix haute. */
+      qualite.noeud.setAttribute("aria-label", "Tétée, " + nom.toLowerCase() + " (facultatif)");
+      qualite.noeud.firstChild.textContent = "Tétée";
+      temps.noeud.firstChild.textContent = "Durée";
       const zone = el("div", { className: "pile un-sein" }, qualite.noeud, temps.noeud);
-      const montrer = () => { zone.hidden = !c.checked; };
+      const montrer = () => { zone.style.visibility = c.checked ? "visible" : "hidden"; };
       montrer();
       return { bouton: el("label", {}, c, el("span", {}, nom)), zone, choisi: () => c.checked, lire: temps.lire, qualite: () => qualite.lire() || null,
         copier(o) { c.checked = o.choisi(); temps.ecrire(o.lire()); qualite.ecrire(o.qualite() || ""); montrer(); } };
     };
     const gauche = cote("Sein gauche", t.seinGauche, t.minGauche, t.qualiteGauche), droite = cote("Sein droit", t.seinDroit, t.minDroite, t.qualiteDroite);
-    const total = el("p", { className: "total-tetee", role: "status" });
+    const minutes = el("strong", {}), total = el("p", { className: "total-tetee", role: "status" }, el("span", { className: "doux" }, "Total"), " ", minutes);
     /* Jusqu'à 0.20.0, une seule jauge valait pour toute la tétée : elle ne sert plus qu'à relire et corriger ces saisies. */
     const ressenti = jauge("A tété, pour toute la tétée (ancienne jauge)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: suivre });
     /* Une ancienne tétée notée sans aucun détail reste valable. */
@@ -1598,9 +1608,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const zoneDeux = el("div", { className: "pile second-biberon" }, el("strong", {}, "Second biberon"), deux.choixDuLait, deux.noeud, moinsSecond);
     const graduation = el("p", { className: "doux" }, "La graduation suit la taille des biberons selon l'âge. Ce n'est pas une quantité conseillée.");
     const fB = el("div", { className: "pile partie", role: "group", "aria-label": "Biberon" }, sansTetee && el("strong", {}, "Biberon"), un.choixDuLait, rappel, un.noeud, plusSecond, zoneDeux, graduation);
+    const infosSeins = el("div", { className: "infos-seins" }, gauche.zone, droite.zone, el("p", { className: "doux" }, "Facultatif : laisse « Non noté » si tu ne sais pas."));
     const fT = el("div", { className: "pile partie", role: "group", "aria-label": "Tétée" },
-      el("div", { className: "avec-biberon" }, dessinTetee(), el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, droite.bouton)),
-      gauche.zone, droite.zone, total, ressenti.lire() !== null && ressenti.noeud);
+      /* Le sein gauche à gauche, le droit à droite, le dessin et le total au milieu. */
+      el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, el("div", {}, dessinTetee(), total), droite.bouton),
+      infosSeins, ressenti.lire() !== null && ressenti.noeud);
     /* Toucher un type ne garde que lui. « Ajouter aussi » affiche l'autre en plus. */
     const garder = (b) => () => { avecBiberon = b; avecTetee = !b; actualiser(); };
     const boutonB = el("button", { type: "button", className: "puce-logo", onclick: garder(true) }, logo("biberon", 30), "Biberon");
@@ -1616,8 +1628,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       fB.hidden = !avecBiberon;
       fT.hidden = !avecTetee;
       const somme = R.totalTetee({ minGauche: gauche.lire(), minDroite: droite.lire() });
-      total.hidden = !somme;
-      total.textContent = somme ? "Total des deux seins : " + R.duree(somme * 60000) : "";
+      /* Le total garde sa place dès que les deux seins sont choisis : rien ne bouge sous le doigt pendant le réglage. */
+      total.hidden = !gauche.choisi() || !droite.choisi();
+      minutes.textContent = somme ? R.duree(somme * 60000) : "–";
+      infosSeins.hidden = !gauche.choisi() && !droite.choisi();
       suite.hidden = !avecBiberon && !avecTetee;
       aussi.hidden = sansTetee || avecBiberon === avecTetee;
       aussi.textContent = avecBiberon ? "Ajouter aussi une tétée" : "Ajouter aussi un biberon";
@@ -2506,7 +2520,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   /* À la même minute, la dernière saisie notée passe devant ; les parties d'un repas restent dans leur ordre. */
-  const plusRecent = (a, b) => Date.parse(b.debut) - Date.parse(a.debut) || Date.parse(b.suivi.creeLe) - Date.parse(a.suivi.creeLe) || (a.rangRepas || 0) - (b.rangRepas || 0);
+  const plusRecent = R.plusRecent;
 
   /* Saisies rangées par jour, les plus récentes d'abord : [["2026-12-26", [...]], ...]. */
   function parJours(evts) {
