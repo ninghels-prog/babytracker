@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.27.0
+# BabyTracker Multi, version 0.28.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -83,6 +83,8 @@ Depuis 0.25.0 : `premierSein` (`gauche`, `droit`, ou vide si non noté) quand le
 Depuis 0.26.0 : `photo` sur la fiche d'un enfant, une image JPEG de 160 pixels de côté écrite dans la fiche (`data:`), ou vide.
 
 Depuis 0.27.0 : événement `humeur`, avec `details.humeur` parmi `joyeux, rit, calme, calin, fatigue, agite, boude, pleure`, un début et une fin. Sans fin, elle est en cours pendant trois heures, puis sa durée reste inconnue.
+
+Depuis 0.28.0 : une habitude peut porter `moment` (`matin, midi, apresmidi, soiree, nuit`), avec ou sans `apres`. `plages` sur la fiche d'un enfant garde les heures changées, par exemple `{"midi": ["10:00", "14:00"]}`. Une plage dont la fin précède le début passe minuit.
 La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
 Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
 

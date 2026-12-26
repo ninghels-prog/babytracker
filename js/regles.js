@@ -141,15 +141,47 @@
     return r;
   }
 
-  /* Habitudes choisies par les parents : « après X, prévoir Y ». L'app rappelle, elle ne conseille pas.
+  /* Moments de la journée. Les parents changent les heures ; une plage peut passer minuit. */
+  const MOMENTS = ["matin", "midi", "apresmidi", "soiree", "nuit"];
+  const PLAGES = { matin: ["06:00", "10:00"], midi: ["10:00", "14:00"], apresmidi: ["14:00", "18:00"], soiree: ["18:00", "21:00"], nuit: ["21:00", "06:00"] };
+  const plagesDe = (enfant) => Object.assign({}, PLAGES, enfant && enfant.plages);
+  const plageValide = (p) => Array.isArray(p) && p.length === 2 && p.every((h) => typeof h === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(h)) && p[0] !== p[1];
+  const plagesValides = (p) => p === undefined || p === null || typeof p === "object" && !Array.isArray(p) && Object.keys(p).every((m) => MOMENTS.includes(m) && plageValide(p[m]));
+  /* La plage qui commence le jour donné. */
+  function plageDuJour([de, a], jour) {
+    const d = new Date(jour), a0 = (h, n) => +new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, +h.slice(0, 2), +h.slice(3));
+    return { de: a0(de, 0), a: a0(a, a <= de ? 1 : 0) };
+  }
+  /* La plage en cours, commencée aujourd'hui ou hier, sinon null. */
+  const plageEnCours = (plage, maintenant) => [0, -1].map((n) => plageDuJour(plage, decalerJour(maintenant, n))).find((p) => p.de <= +maintenant && +maintenant < p.a) || null;
+  const estGenre = (genre) => (e) => genre === "repas" ? estRepas(e) : e.type === genre;
+  /* Première saisie d'un genre qui touche la plage. Un dodo commencé avant compte aussi. */
+  const noteDans = (evenements, enfantId, genre, p, maintenant) => vivants(evenements).filter((e) => e.enfantId === enfantId && estGenre(genre)(e) && debut(e) < p.a && debut(e) <= +maintenant &&
+    (debut(e) >= p.de || genre === "sommeil" && finVue(e, maintenant) > p.de)).sort((x, y) => debut(x) - debut(y))[0] || null;
+
+  /* La journée organisée par les habitudes à heure fixe : chaque moment, ce qui y est prévu et ce qui est noté. */
+  function journee(evenements, enfant, maintenant) {
+    const plages = plagesDe(enfant);
+    return MOMENTS.map((moment) => {
+      const enCours = plageEnCours(plages[moment], maintenant), p = enCours || plageDuJour(plages[moment], maintenant);
+      return { moment, de: p.de, a: p.a, enCours: !!enCours, passe: p.a <= +maintenant,
+        prevus: (enfant.habitudes || []).filter((h) => h.moment === moment).map((h) => ({ habitude: h, note: noteDans(evenements, enfant.id, h.prevoir, p, maintenant) })) };
+    }).filter((m) => m.prevus.length).sort((x, y) => x.de - y.de);
+  }
+
+  /* Habitudes choisies par les parents : « après X, prévoir Y », « prévoir Y à tel moment », ou les deux. L'app rappelle, elle ne conseille pas.
      Une habitude attend dès que X est fini, jusqu'à ce que Y soit noté, ou pendant trois heures au plus. */
   const HABITUDES = ["repas", "sommeil", "couche", "loisir"];
   const DELAI_HABITUDE = 3 * HEURE;
-  const habitudeValide = (h) => !!h && HABITUDES.includes(h.apres) && HABITUDES.includes(h.prevoir) && h.apres !== h.prevoir;
-  const memeHabitude = (a, b) => a.apres === b.apres && a.prevoir === b.prevoir;
+  const habitudeValide = (h) => !!h && HABITUDES.includes(h.prevoir) && (!h.apres || HABITUDES.includes(h.apres) && h.apres !== h.prevoir) && (!h.moment || MOMENTS.includes(h.moment)) && !!(h.apres || h.moment);
+  const memeHabitude = (a, b) => (a.apres || null) === (b.apres || null) && a.prevoir === b.prevoir && (a.moment || null) === (b.moment || null);
   function attentes(evenements, enfant, maintenant) {
-    const est = (genre) => (e) => (genre === "repas" ? estRepas(e) : e.type === genre) && debut(e) <= +maintenant;
+    const est = (genre) => (e) => estGenre(genre)(e) && debut(e) <= +maintenant;
+    const plages = plagesDe(enfant);
     return (enfant.habitudes || []).filter((h) => {
+      const p = h.moment && plageEnCours(plages[h.moment], maintenant);
+      if (h.moment && !p) return false;
+      if (!h.apres) return !noteDans(evenements, enfant.id, h.prevoir, p, maintenant);
       const x = dernier(evenements, enfant.id, est(h.apres));
       if (!x || x.type === "sommeil" && !x.fin) return false;
       const fini = x.fin ? Date.parse(x.fin) : debut(x) + (x.type === "loisir" ? x.details.minutes || 0 : 0) * 60000;
@@ -421,7 +453,7 @@
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !photoValide(e.photo) ||
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !photoValide(e.photo) || !plagesValides(e.plages) ||
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
@@ -540,5 +572,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, MOMENTS, PLAGES, plagesDe, plageValide, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });

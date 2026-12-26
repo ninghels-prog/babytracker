@@ -394,3 +394,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .piste .humeur { position: absolute; z-index: 1; right: 1px; width: 16px; display: flex; justify-content: center; align-items: flex-start; padding-top: 1px; border-radius: 6px; background: color-mix(in srgb, var(--h) 26%, transparent); }
 .explique .humeur { width: 18px; height: 40px; display: flex; justify-content: center; padding-top: 3px; border-radius: 6px; background: color-mix(in srgb, var(--h) 26%, transparent); }
 @media (max-width: 389px) { .saisie .logos svg:first-child:nth-last-child(3), .saisie .logos svg:first-child:nth-last-child(3) ~ svg { width: 13px; } .saisie .logos { gap: 0; } }
+.moment { padding: 8px 0 10px; border-top: 1px solid var(--trait); } .moment p { margin: 0 0 6px; } .moment.en-cours { margin-inline: -8px; padding-inline: 8px; border-radius: 12px; background: color-mix(in srgb, var(--c) 10%, transparent); }
+.chose { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 12px; border: 1px dashed var(--trait); border-radius: 22px; background: var(--carte); color: var(--texte); } .chose.notee { border-style: solid; border-color: var(--c); }
+.bloc h3 { margin: 10px 0 0; font-size: 1rem; }
+.feuille .heures-moment { grid-template-columns: 1fr 1fr; }

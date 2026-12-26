@@ -354,7 +354,7 @@ test("habitudes : la remarque attend, puis s'efface", () => {
   assert.equal(n(ev("loisir", 10, undefined, { minutes: 20 })), "", "jeu en cours");
   assert.equal(n(ev("loisir", 30, undefined, { minutes: null }), ev("sommeil", 40)), "", "dort déjà");
   assert.deepEqual(R.attentes([ev("sommeil", 90, 20)], { id: "lea" }, N), []);
-  for (const h of [null, { apres: "repas", prevoir: "repas" }, { apres: "x", prevoir: "repas" }]) assert.equal(R.habitudeValide(h), false);
+  for (const h of [null, { apres: "repas", prevoir: "repas" }, { apres: "x", prevoir: "repas" }, { prevoir: "repas" }, { prevoir: "repas", moment: "aube" }]) assert.equal(R.habitudeValide(h), false);
 });
 
 test("supprimer un enfant : tout le sien part, rien des autres", () => {
@@ -433,4 +433,22 @@ test("humeurs : contrôle, en cours pendant trois heures, puis fin inconnue", ()
   assert.equal(R.resumeEnfant([h("pleure", 1)], "lea", T).humeurEnCours.details.humeur, "pleure");
   assert.equal(R.resumeEnfant([h("pleure", 4)], "lea", T).humeurEnCours, null);
   assert.equal(R.bilanJour([h("pleure", 1), h("rit", 2, 1.5)], T, T).pleure, 1);
+});
+
+test("habitudes par moment : journée, nuit qui passe minuit, heures changées", () => {
+  const T = (h, j = 26) => new Date(`2026-12-${j}T${h}:00+01:00`);
+  const ev = (type, de, fin) => Object.assign(evt(type + de, "lea", type, 1, type === "biberon" ? { mlBus: 90, mlProposes: 90 } : {}), { debut: R.versIso(T(de)), fin: fin ? R.versIso(T(fin)) : null });
+  const lea = { id: "lea", habitudes: [{ prevoir: "repas", moment: "midi" }, { prevoir: "sommeil", moment: "nuit" }, { apres: "sommeil", prevoir: "couche", moment: "matin" }] };
+  const n = (l, t, e = lea) => R.attentes(l, e, t).map((h) => h.prevoir).join();
+  assert.equal(n([], T("09:59")), ""); assert.equal(n([], T("10:00")), "repas"); assert.equal(n([], T("14:00")), "");
+  assert.equal(n([ev("biberon", "09:30")], T("11:00")), "repas", "noté avant la plage"); assert.equal(n([ev("biberon", "10:30")], T("11:00")), "");
+  assert.equal(n([], T("23:00")), "sommeil"); assert.equal(n([], T("03:00", 27)), "sommeil", "la nuit continue après minuit");
+  assert.equal(n([ev("sommeil", "20:30")], T("23:00")), "", "dodo commencé avant la nuit");
+  assert.equal(n([ev("sommeil", "05:00", "08:00")], T("08:30")), "couche"); assert.equal(n([ev("sommeil", "05:00", "09:30")], T("10:30")), "repas", "hors du matin");
+  assert.equal(n([], T("10:30"), Object.assign({}, lea, { plages: { midi: ["11:30", "13:00"] } })), "");
+  const j = R.journee([ev("biberon", "12:05")], lea, T("15:00"));
+  assert.deepEqual(j.map((m) => [m.moment, m.passe, m.enCours, !!m.prevus[0].note]), [["matin", true, false, false], ["midi", true, false, true], ["nuit", false, false, false]]);
+  assert.equal(R.journee([], lea, T("03:00"))[0].moment, "nuit");
+  assert.ok(R.plageValide(["21:00", "06:00"]));
+  for (const p of [["9:00", "10:00"], ["10:00", "10:00"], ["25:00", "10:00"], ["10:00"], null]) assert.ok(!R.plageValide(p));
 });

@@ -959,6 +959,20 @@
   }
 
   /* Fiche d'un enfant : les soins prévus, comptés par jour, puis les dernières heures. */
+  /* La journée organisée : un moment par ligne, et un bouton par chose prévue, qui ouvre la saisie ou la correction. */
+  function blocJournee(enfant, evts, maintenant) {
+    const moments = R.journee(evts, enfant, maintenant), plages = R.plagesDe(enfant);
+    return moments.length > 0 && el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Sa journée"),
+      moments.map((m) => el("div", { className: "moment" + (m.enCours ? " en-cours" : "") },
+        el("p", {}, el("strong", {}, MOMENTS[m.moment][0]), " ", el("span", { className: "doux" }, plageLue(plages[m.moment]) + (m.enCours ? ", maintenant" : ""))),
+        el("div", { className: "puces" }, m.prevus.map(({ habitude: h, note }) => {
+          const etat = note ? "✓ " + heure(note.debut) : m.passe ? "non noté" : m.enCours ? "à noter" : "prévu";
+          return el("button", { type: "button", className: "chose" + (note ? " notee" : ""), "aria-label": nomHabitude(h) + " : " + etat, onclick: () => note ? corriger(note) : ouvrirSaisie(h.prevoir, null, false, null, enfant) },
+            logo(LOGOS_GENRE[h.prevoir][0], 20), el("strong", {}, PREVOIR[h.prevoir]), el("span", { className: note ? "etat-choix" : "doux" }, etat));
+        })))),
+      el("p", { className: "doux" }, "C'est votre organisation, pas un conseil de l'app. « Non noté » ne veut pas dire « non fait »."));
+  }
+
   function ecranFiche() {
     const enfant = enfantDe(fiche), maintenant = new Date();
     const evts = siens(enfant);
@@ -980,6 +994,7 @@
           }),
           estAdmin() && bouton("Ajouter un soin prévu", () => enAdmin(() => ouvrirPrevu(enfant))),
           prevus.length > 0 && el("p", { className: "doux" }, "« Non noté » ne veut pas dire « non fait »." + (estAdmin() ? " Touche un nom pour modifier ce qui est prévu." : ""))),
+        blocJournee(enfant, evts, maintenant),
         blocLait(enfant, evts),
         blocHeures(evts),
         lien("Historique de " + enfant.prenom, () => { mode = "liste"; aller("historique")(); horsVue = new Set(doc.enfants.filter((e) => e.id !== enfant.id).map((e) => e.id)); afficher(); }))];
@@ -1057,7 +1072,10 @@
   /* « Repas après le dodo » : les mots des habitudes, choisies par les parents. */
   const PREVOIR = { repas: "Repas", sommeil: "Dodo", couche: "Couche", loisir: "Jeu" };
   const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], loisir: ["jeu"], humeur: ["joyeux"] };
-  const nomHabitude = (h) => PREVOIR[h.prevoir] + " après " + PREVOIR[h.apres].toLowerCase();
+  const MOMENTS = { matin: ["Matin", "le matin"], midi: ["Midi", "à midi"], apresmidi: ["Après-midi", "l'après-midi"], soiree: ["Soirée", "en soirée"], nuit: ["Nuit", "la nuit"] };
+  const nomHabitude = (h) => PREVOIR[h.prevoir] + (h.apres ? " après " + PREVOIR[h.apres].toLowerCase() : "") + (h.moment ? " " + MOMENTS[h.moment][1] : "");
+  const heureLue = (h) => Number(h.slice(0, 2)) + " h" + (h.slice(3) === "00" ? "" : " " + h.slice(3));
+  const plageLue = (p) => heureLue(p[0]) + " à " + heureLue(p[1]);
 
   const HEURES_FRISE = 6;
   const colonnesAccueil = () => { const n = actifs().length; return n <= 3 ? Math.max(1, n) : 2; };
@@ -1554,6 +1572,9 @@
       enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
       const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), photo: photo.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
+      /* Un nouvel enfant reprend les heures déjà choisies pour les autres. */
+      const modele = !enfant && actifs().find((e) => e.plages);
+      if (modele) champs.plages = modele.plages;
       if (!champs.prenom) throw new Error("Indique un prénom.");
       const objet = enfant ? reviser(doc.enfants.find((e) => e.id === enfant.id), champs)
         : Object.assign({ id: R.nouvelId("enf"), fratrieId: doc.fratries[0] ? doc.fratries[0].id : null, statut: "actif", ordre: Math.max(0, ...doc.enfants.map((e) => e.ordre || 0)) + 1 }, champs, { suivi: R.suiviNeuf(meta, new Date()) });
@@ -1878,7 +1899,10 @@
           explique(el("span", { className: "marque" }, logo("pipi", 22), el("sup", {}, "2")), "Petit chiffre", "La même chose a été notée plusieurs fois à peu près au même moment, ici deux fois."),
           explique(el("strong", {}, "+2"), "Plus un nombre", "La place manque : il y a encore deux logos à cet endroit. « Voir la fiche » montre tout."),
           explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus."),
-          explique(el("span", { className: "remarque" }, logo("biberon", 16)), "Phrase colorée", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo ». C'est un rappel choisi dans les réglages, pas un conseil.")),
+          explique(el("span", { className: "remarque" }, logo("biberon", 16)), "Phrase colorée", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo » ou « Dodo l'après-midi ». C'est un rappel choisi dans les réglages, pas un conseil.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
+          el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
+          el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter.")),
         el("section", { className: "bloc" }, el("h2", {}, "Le rond de chaque enfant"),
           [["nourrisson", "Nourrisson", "Jusqu'à 1 an."], ["bambin", "Bambin", "De 1 à 3 ans."], ["petit", "Petit enfant", "À partir de 3 ans."]].map(([a, nom, quand]) =>
             explique(el("span", { className: "badge c-bleu" }, svg("svg", { viewBox: "0 0 40 40", class: "silhouette" }, ...SILHOUETTES[a].map(([t, x]) => svg(t, x)))), nom, quand)),
@@ -1921,24 +1945,42 @@
   }
   function ouvrirHabitude(h) {
     const mots = R.HABITUDES.map((g) => [g, PREVOIR[g]]);
-    const apres = choix("Après", mots, h ? h.apres : "sommeil"), prevoir = choix("Prévoir", mots, h ? h.prevoir : "repas");
+    const prevoir = choix("Prévoir", mots, h ? h.prevoir : "repas");
+    const moment = choix("À quel moment", [["", "N'importe quand"], ...R.MOMENTS.map((m) => [m, MOMENTS[m][0]])], h ? h.moment || "" : "");
+    const apres = choix("Après", [["", "Rien de précis"], ...mots], h ? h.apres || "" : "sommeil");
     const qui = actifs().map((e) => ({ id: e.id, c: coche(e.prenom, !h || habitudesDe(e).some((x) => R.memeHabitude(x, h))) }));
-    ouvrir(h ? "Modifier l'habitude" : "Ajouter une habitude", el("div", { className: "pile" }, apres.noeud, prevoir.noeud, el("div", { role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), qui.map((q) => q.c.noeud))), async () => {
-      const n = { apres: apres.lire(), prevoir: prevoir.lire() }, choisis = qui.filter((q) => q.c.lire()).map((q) => q.id);
+    ouvrir(h ? "Modifier l'habitude" : "Ajouter une habitude", el("div", { className: "pile" }, prevoir.noeud, moment.noeud, apres.noeud, el("div", { role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), qui.map((q) => q.c.noeud))), async () => {
+      const n = { apres: apres.lire() || null, prevoir: prevoir.lire(), moment: moment.lire() || null }, choisis = qui.filter((q) => q.c.lire()).map((q) => q.id);
+      if (!n.apres && !n.moment) throw new Error("Choisis un moment, ou après quoi.");
       if (!R.habitudeValide(n)) throw new Error("Choisis deux choses différentes.");
       if (!choisis.length) throw new Error("Choisis au moins un enfant.");
       await changerHabitude(h, n, choisis);
     }, { supprimer: h && (() => changerHabitude(h, null, [])) });
+  }
+  function ouvrirMoments() {
+    const plages = R.plagesDe(actifs()[0]);
+    const lignes = R.MOMENTS.map((m) => { const [de, a] = plages[m].map((v) => el("input", { type: "time", value: v })); return { m, de, a, noeud: el("div", { role: "group", "aria-label": MOMENTS[m][0] }, el("strong", {}, MOMENTS[m][0]), el("div", { className: "deux heures-moment" }, champ("Début", de), champ("Fin", a))) }; });
+    ouvrir("Les moments de la journée", el("div", { className: "pile" }, el("p", { className: "doux" }, "Ces heures valent pour tous les enfants. Une plage peut passer minuit, comme la nuit."), lignes.map((l) => l.noeud)), async () => {
+      const n = {};
+      for (const l of lignes) {
+        n[l.m] = [l.de.value, l.a.value];
+        if (!R.plageValide(n[l.m])) throw new Error(MOMENTS[l.m][0] + " : indique un début et une fin différents.");
+      }
+      await appliquer(actifs().map((e) => ({ collection: "enfants", objet: reviser(doc.enfants.find((x) => x.id === e.id), { plages: n }) })));
+    });
   }
   function blocHabitudes() {
     const liste = [];
     for (const e of actifs()) for (const h of habitudesDe(e)) if (!liste.some((x) => R.memeHabitude(x, h))) liste.push(h);
     const proposees = [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => !liste.some((h) => R.memeHabitude(h, p)));
     return actifs().length > 0 && el("section", { className: "bloc" }, el("h2", {}, "Vos habitudes"),
-      el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. La remarque s'efface dès que c'est noté, ou après 3 heures. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
+      el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. La remarque s'efface dès que c'est noté, ou après 3 heures. Avec un moment, elle reste affichée pendant ce moment, et la fiche de l'enfant montre sa journée. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
       liste.map((h) => el("button", { type: "button", className: "lien", onclick: () => ouvrirHabitude(h) }, nomHabitude(h) + " (" + actifs().filter((e) => habitudesDe(e).some((x) => R.memeHabitude(x, h))).map((e) => e.prenom).join(", ") + ")")),
       proposees.map((p) => bouton("Activer : " + nomHabitude(p).toLowerCase(), () => essayer(() => changerHabitude(null, p, actifs().map((e) => e.id))))),
-      bouton("Ajouter une habitude", () => ouvrirHabitude()));
+      bouton("Ajouter une habitude", () => ouvrirHabitude()),
+      el("h3", {}, "Les moments de la journée"),
+      el("p", { className: "doux" }, R.MOMENTS.map((m) => MOMENTS[m][0] + " : " + plageLue(R.plagesDe(actifs()[0])[m])).join(". ") + "."),
+      bouton("Changer les heures", ouvrirMoments));
   }
 
   function blocsAdmin() {
