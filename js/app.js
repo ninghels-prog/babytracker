@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation;
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour;
   const stockage = self.Stockage.stockageLocal("babytracker-multi");
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
@@ -1020,7 +1020,7 @@
   function ecranAccueil() {
     const maintenant = new Date();
     return [entete("Aujourd'hui", lien("Historique", aller("historique")), lien("Réglages", aller("reglages"))),
-      el("div", { className: "pile" }, rappelRetrait(), blocInstaller(true), rappelSauvegarde(maintenant),
+      el("div", { className: "pile" }, rappelRetrait(), rappelMaj(), blocInstaller(true), rappelSauvegarde(maintenant),
         el("div", { className: "enfants n" + colonnesAccueil() }, actifs().map((e) => carteEnfant(e, maintenant))))];
   }
 
@@ -1528,6 +1528,55 @@
       el("p", { className: "doux" }, "Le choix reste sur cet appareil."));
   }
 
+  /* Mise à jour : cherchée à l'ouverture et au retour dans l'app, une fois par heure au plus. Rien ne se recharge sans un appui. */
+  let majReportee = false, majCherchee = 0;
+  async function chercherMaj() {
+    if (!M.possible() || !navigator.onLine || Date.now() - majCherchee < 3600000) return;
+    majCherchee = Date.now();
+    try { if (await M.chercher() && vue === "accueil" && !feuille.open) afficher(); } catch (e) { majCherchee = 0; }
+  }
+  /* Le rechargement attend la fin d'une saisie ouverte pendant le téléchargement. */
+  let majEnCours = false;
+  function boutonMaj() {
+    const b = bouton(majEnCours ? "Téléchargement…" : "Mettre à jour", () => essayer(async () => {
+      if (majEnCours) return;
+      majEnCours = b.disabled = true;
+      b.textContent = "Téléchargement…";
+      try {
+        await M.telecharger();
+        while (feuille.open) await new Promise((ok) => feuille.addEventListener("close", ok, { once: true }));
+        M.recharger();
+      } catch (e) {
+        majEnCours = b.disabled = false;
+        b.textContent = "Mettre à jour";
+        throw e;
+      }
+    }), "principal");
+    b.disabled = majEnCours;
+    return b;
+  }
+  function rappelMaj() {
+    return M.nouvelle() && !majReportee && el("section", { className: "bloc maj" }, el("p", {}, "Nouvelle version " + M.nouvelle()),
+      el("div", { className: "rang-boutons" }, boutonMaj(), bouton("Plus tard", () => { majReportee = true; afficher(); annoncer("Tu retrouves la mise à jour dans les réglages."); })));
+  }
+  function blocMaj() {
+    const etat = el("div", { className: "pile", role: "status" });
+    const montrer = (...n) => etat.replaceChildren(...n.filter(Boolean));
+    const chercher = bouton("Chercher une mise à jour", async () => {
+      chercher.disabled = true;
+      montrer(el("p", { className: "doux" }, "Recherche…"));
+      try {
+        const v = await M.chercher();
+        if (v) proposer(v); else montrer(el("p", {}, "✓ Tu as la dernière version."));
+      } catch (e) { montrer(el("p", {}, e.message)); }
+      chercher.disabled = false;
+    });
+    const proposer = (v) => { chercher.hidden = true; montrer(el("p", {}, "La version " + v + " est disponible. Tes données restent sur l'appareil."), boutonMaj()); };
+    if (M.nouvelle()) proposer(M.nouvelle());
+    return el("section", { className: "bloc" }, el("h2", {}, "Version de l'app"), el("p", {}, "Version installée : " + M.VERSION),
+      M.possible() ? [etat, chercher] : el("p", { className: "doux" }, "Ce fichier d'essai ne se met pas à jour tout seul."));
+  }
+
   function ecranReglages() {
     const qui = choix("Qui utilise cet appareil ?", responsables().map((p) => [p.id, nomComplet(p)]), responsable().id,
       () => essayer(() => { ouvert = false; return appliquer([], Object.assign({}, meta, { personneId: qui.lire() })); }));
@@ -1537,6 +1586,7 @@
         blocInstaller(false),
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
         blocAmbiance(),
+        blocMaj(),
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
           el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut noter et consulter l'historique.")),
           ferme && bouton("Entrer le code", () => enAdmin(afficher), "principal")),
@@ -1738,8 +1788,11 @@
       if (document.hidden) ouvert = false;
       if (document.hidden || feuille.open) return;
       try { await recharger(); afficher(); } catch (e) { console.error(e); }
+      chercherMaj();
     });
-    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    if (M.vientDeSeFaire()) annoncer("L'app est à jour : version " + M.VERSION + ".");
+    chercherMaj();
+    if (M.possible()) {
       navigator.serviceWorker.register("sw.js").catch((e) => console.error(e));
     }
   }

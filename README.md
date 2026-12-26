@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.17.0
+# BabyTracker Multi, version 0.18.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -50,6 +50,7 @@ L'app est faite de fichiers simples, sans programme à installer ni étape de fa
 | `js/app.js` | Les écrans |
 | `js/ambiance.js` | Les fonds d'écran dessinés, et le mode clair ou sombre |
 | `js/installation.js` | Le message qui propose d'installer l'app |
+| `js/miseajour.js` | Le numéro de version, et la mise à jour depuis les réglages |
 | `js/verrou.js` | Le code facultatif de la partie admin. Il évite les erreurs, ce n'est pas une vraie sécurité |
 | `babytracker-essai.html` | L'app entière en un seul fichier, créée par `outils/faire-essai.mjs` |
 | `sw.js` | Permet d'ouvrir l'app sans réseau |
@@ -57,7 +58,7 @@ L'app est faite de fichiers simples, sans programme à installer ni étape de fa
 
 - Tester les règles : `node --test`
 - Créer la version d'essai en un seul fichier : `node outils/faire-essai.mjs essai.html`
-- À chaque publication, changer `VERSION` dans `sw.js`, sinon les téléphones gardent l'ancienne version.
+- À chaque publication, changer `VERSION` dans `sw.js` et dans `js/miseajour.js`, sinon les téléphones gardent l'ancienne version.
 
 Écarts avec le modèle conceptuel : les enfants ont aussi un bloc `suivi`, pour que la
 fusion fonctionne sur leurs fiches, et `details` contient `regurgite` pour les repas.
