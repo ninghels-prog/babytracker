@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>BabyTracker Multi</title>
 <meta name="theme-color" content="#f6f3ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14181d" media="(prefers-color-scheme: dark)">
@@ -102,8 +102,13 @@ button { cursor: pointer; touch-action: manipulation; }
 
 .badge {
   display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%;
-  background: var(--c); color: var(--carte); font-weight: 700;
+  background: var(--c); color: var(--carte); font-weight: 700; position: relative;
 }
+.badge img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; border: 2px solid var(--c); display: block; } .badge.a-photo { background: none; }
+.silhouette { width: 82%; height: 82%; fill: var(--carte); } .silhouette .pli { fill: none; stroke: var(--c); stroke-width: 2; } .silhouette .membre { fill: none; stroke: var(--carte); stroke-width: 4.5; stroke-linecap: round; }
+.coin { display: none; position: absolute; right: -4px; bottom: -4px; min-width: 18px; height: 18px; place-items: center; border-radius: 50%; background: var(--carte); color: var(--c); border: 1.5px solid var(--c); font-size: .68rem; line-height: 1; }
+.badge.grand-badge { width: 56px; height: 56px; font-size: 1.4rem; } .grand-badge .coin, .bloc .badge .coin, .ligne .badge .coin, .lien .badge .coin { display: grid; }
+.ligne-photo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; } .apercu-photo { display: grid; padding: 0 4px 4px 0; }
 .c-orange { --c: var(--orange); } .c-bleu { --c: var(--bleu); } .c-vert { --c: var(--vert); }
 .c-violet { --c: var(--violet); } .c-rose { --c: var(--rose); } .c-ocre { --c: var(--ocre); }
 
@@ -893,7 +898,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) ||
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !photoValide(e.photo) ||
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
@@ -934,6 +939,16 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   const traces = (doc) => doc.espace.supprimes || [];
   const avecTraces = (doc, supprimes) => Object.assign({}, doc, { espace: Object.assign({}, doc.espace, { supprimes }) });
+
+  /* Pour choisir le dessin d'un enfant, et rien d'autre : ces âges ne disent rien de son développement. */
+  function trancheAge(naissance, maintenant) {
+    if (!naissance || naissance > versIso(maintenant).slice(0, 10)) return null;
+    const [a, m, j] = naissance.split("-").map(Number), n = new Date(maintenant);
+    const mois = (n.getFullYear() - a) * 12 + n.getMonth() - (m - 1) - (n.getDate() < j ? 1 : 0);
+    return mois < 12 ? "nourrisson" : mois < 36 ? "bambin" : "petit";
+  }
+  /* Une photo est une petite image JPEG rangée dans la fiche de l'enfant. Rien d'autre n'est accepté dans une sauvegarde. */
+  const photoValide = (p) => p === undefined || p === null || typeof p === "string" && p.length <= 80000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(p);
 
   /* Comment la tétée s'est passée, sein par sein. Absent ou null = non noté, ce qui n'est pas « moyenne ». */
   const QUALITES = ["difficile", "moyenne", "bonne"];
@@ -1002,7 +1017,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
 </script>
 <script>
@@ -1052,7 +1067,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.25.0";
+  const VERSION = "0.26.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -1274,7 +1289,19 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   const bouton = (texte, action, classe) => el("button", { type: "button", className: "bouton " + (classe || ""), onclick: action }, texte);
   const lien = (texte, action) => el("button", { type: "button", className: "lien", onclick: action }, texte);
-  const badge = (e) => el("span", { className: "badge c-" + e.couleur, "aria-hidden": "true" }, Array.from(e.prenom.trim())[0].toUpperCase());
+  /* Le rond d'un enfant, à sa couleur : sa photo, sinon un dessin selon son âge, sinon son initiale.
+     L'initiale reste dans un coin quand le rond est assez grand. Le prénom est toujours écrit à côté. */
+  const SILHOUETTES = {
+    nourrisson: [["circle", { cx: 20, cy: 12, r: 6.5 }], ["path", { d: "M11 23Q20 17 29 23Q31 33 20 37Q9 33 11 23Z" }], ["path", { d: "M12 26Q20 26 27 34", class: "pli" }]],
+    bambin: [["circle", { cx: 20, cy: 11, r: 7 }], ["path", { d: "M14 20h12l2 11H12Z" }], ["path", { d: "M14 32H7M26 32h7M13 22l-4 5M27 22l4 5", class: "membre" }]],
+    petit: [["circle", { cx: 20, cy: 8.5, r: 5.5 }], ["path", { d: "M15 16h10v11H15Z" }], ["path", { d: "M17 26v10M23 26v10M15 18l-6 5M25 18l6 5", class: "membre" }]]
+  };
+  function badge(e, grand) {
+    const initiale = Array.from(e.prenom.trim())[0].toUpperCase(), age = R.trancheAge(e.dateNaissance, new Date());
+    const image = e.photo ? el("img", { src: e.photo, alt: "", draggable: false })
+      : age && svg("svg", { viewBox: "0 0 40 40", class: "silhouette a-" + age }, ...SILHOUETTES[age].map(([t, a]) => svg(t, a)));
+    return el("span", { className: "badge c-" + e.couleur + (grand ? " grand-badge" : "") + (e.photo ? " a-photo" : ""), "aria-hidden": "true" }, image || initiale, image && el("span", { className: "coin" }, initiale));
+  }
   function svg(nom, attributs, ...enfants) {
     const n = document.createElementNS("http://www.w3.org/2000/svg", nom);
     for (const [k, v] of Object.entries(attributs || {})) n.setAttribute(k, v);
@@ -2158,9 +2185,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const enfant = enfantDe(fiche), maintenant = new Date();
     const evts = siens(enfant);
     const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
-    return [entete("Fiche", lien("Retour", aller("accueil"))),
+    return [entete("Fiche", estAdmin() && el("button", { type: "button", className: "lien", "aria-label": "Réglages de " + enfant.prenom, onclick: () => enAdmin(() => ouvrirEnfant(enfantDe(enfant.id))) }, "Réglages"), lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
-        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
+        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant, true), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
         el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Soins prévus chaque jour"),
           !prevus.length && el("p", { className: "doux" }, "Rien de prévu." + (estAdmin() ? " Ajoute ici ce qui revient chaque jour, par exemple un bandage ou un médicament." : "")),
           prevus.map((x) => {
@@ -2662,6 +2689,37 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         jours.length > joursVisibles && bouton("Voir les jours précédents", () => { joursVisibles += 7; afficher(); }));
   }
 
+  /* Réduit une photo à un petit carré, pris au milieu. L'image est redessinée : le lieu et la date cachés dans le fichier d'origine n'y sont plus. */
+  async function reduirePhoto(fichier) {
+    let image;
+    try { image = await createImageBitmap(fichier); } catch (e) { throw new Error("Cette image ne peut pas être lue. Essaie avec une photo JPEG ou PNG."); }
+    const cote = Math.min(image.width, image.height), toile = el("canvas", { width: 160, height: 160 }), t = toile.getContext("2d");
+    t.fillStyle = "#fff"; t.fillRect(0, 0, 160, 160);
+    t.drawImage(image, (image.width - cote) / 2, (image.height - cote) / 2, cote, cote, 0, 0, 160, 160);
+    image.close();
+    const url = toile.toDataURL("image/jpeg", 0.82);
+    if (!R.photoValide(url)) throw new Error("Cette image ne peut pas être utilisée.");
+    return url;
+  }
+
+  function choixPhoto(enfant, apercu) {
+    let photo = (enfant && enfant.photo) || null;
+    const erreur = el("p", { className: "erreur", role: "alert", hidden: true }), vue = el("span", { className: "apercu-photo" });
+    const fichier = el("input", { type: "file", accept: "image/*", hidden: true, onchange: async () => {
+      const f = fichier.files[0];
+      fichier.value = "";
+      if (!f) return;
+      erreur.hidden = true;
+      try { photo = await reduirePhoto(f); } catch (e) { erreur.textContent = e.message; erreur.hidden = false; }
+      montrer();
+    } });
+    const choisir = bouton("Choisir une photo", () => fichier.click()), retirer = lien("Retirer la photo", () => { photo = null; montrer(); });
+    const montrer = () => { choisir.textContent = photo ? "Changer la photo" : "Choisir une photo"; retirer.hidden = !photo; vue.replaceChildren(badge(Object.assign({ prenom: "?" }, apercu(), { photo }), true)); };
+    montrer();
+    return { montrer, lire: () => photo, noeud: el("div", { className: "pile" }, el("div", { className: "ligne-photo" }, vue, choisir, retirer), fichier, erreur,
+      el("p", { className: "doux" }, "Sans photo, un dessin suit l'âge de l'enfant. La photo est réduite et reste sur cet appareil. Elle entre aussi dans tes sauvegardes : elles montrent alors son visage.")) };
+  }
+
   function ouvrirEnfant(enfant) {
     const pris = doc.enfants.map((e) => e.couleur);
     const prenom = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: enfant ? enfant.prenom : "" });
@@ -2670,8 +2728,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const couleur = choix("Couleur", R.COULEURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)]), enfant ? enfant.couleur : R.COULEURS.find((c) => !pris.includes(c)) || R.COULEURS[0]);
     const allaite = choix("Allaité ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], !enfant || typeof enfant.allaite !== "boolean" ? "" : enfant.allaite ? "oui" : "non");
     const laitDefaut = choix("Lait proposé d'abord au biberon", [["", "Comme la dernière fois"], ["maternel", "Maternel"], ["artificiel", "Artificiel (poudre)"]], (enfant && enfant.laitDefaut) || "");
-    ouvrir(enfant ? "Modifier " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
-      champ("Prénom", prenom), couleur.noeud, allaite.noeud,
+    const photo = choixPhoto(enfant, () => ({ prenom: prenom.value.trim() || "?", couleur: couleur.lire(), dateNaissance: naissance.value || null }));
+    for (const n of [prenom, naissance, couleur.noeud]) n.addEventListener("change", photo.montrer);
+    ouvrir(enfant ? "Réglages de " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
+      champ("Prénom", prenom), photo.noeud, couleur.noeud, allaite.noeud,
       el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud,
       champ("Date de naissance (facultatif)", naissance),
       champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
@@ -2683,7 +2743,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         : "Cet enfant est archivé : son historique reste visible. Réactiver le remet sur l'accueil."),
       enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
-      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
+      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), photo: photo.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
       if (!champs.prenom) throw new Error("Indique un prénom.");
       const objet = enfant ? reviser(doc.enfants.find((e) => e.id === enfant.id), champs)
         : Object.assign({ id: R.nouvelId("enf"), fratrieId: doc.fratries[0] ? doc.fratries[0].id : null, statut: "actif", ordre: Math.max(0, ...doc.enfants.map((e) => e.ordre || 0)) + 1 }, champs, { suivi: R.suiviNeuf(meta, new Date()) });
@@ -3006,6 +3066,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
           explique(el("strong", {}, "+2"), "Plus un nombre", "La place manque : il y a encore deux logos à cet endroit. « Voir la fiche » montre tout."),
           explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus."),
           explique(el("span", { className: "remarque" }, logo("biberon", 16)), "Phrase colorée", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo ». C'est un rappel choisi dans les réglages, pas un conseil.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Le rond de chaque enfant"),
+          [["nourrisson", "Nourrisson", "Jusqu'à 1 an."], ["bambin", "Bambin", "De 1 à 3 ans."], ["petit", "Petit enfant", "À partir de 3 ans."]].map(([a, nom, quand]) =>
+            explique(el("span", { className: "badge c-bleu" }, svg("svg", { viewBox: "0 0 40 40", class: "silhouette" }, ...SILHOUETTES[a].map(([t, x]) => svg(t, x)))), nom, quand)),
+          el("p", { className: "doux" }, "Le dessin suit la date de naissance. Sans date, on voit l'initiale. Une photo peut le remplacer : ouvre la fiche de l'enfant, puis « Réglages ».")),
         el("section", { className: "bloc" }, el("h2", {}, "Dans l'historique"),
           explique([logo("biberon", 20), el("strong", {}, "90")], "Nombre à côté d'un logo", "Pour le biberon, les ml bus. Pour le sommeil, les heures. Pour la température, les degrés. Pour le reste, le nombre de fois."),
           explique(el("strong", {}, "Filtre"), "Choisir ce qu'on voit", "Touche ce bouton pour ne voir qu'un ou plusieurs types, par exemple le biberon et le caca. La vue Mois en montre un seul à la fois."),

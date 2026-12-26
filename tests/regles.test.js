@@ -412,3 +412,11 @@ test("tétée : l'ordre des seins demande les deux seins", () => {
   t.details.seinGauche = false; assert.ok(R.erreurEvenement(t));
   t.details.premierSein = null; assert.equal(R.erreurEvenement(t), null);
 });
+
+test("dessin selon l'âge, et photo acceptée seulement en petit JPEG", () => {
+  const n = new Date("2026-12-26T12:00:00+01:00");
+  assert.deepEqual(["2026-12-26", "2025-12-27", "2025-12-26", "2023-12-27", "2023-12-26", "2027-01-01", null].map((j) => R.trancheAge(j, n)),
+    ["nourrisson", "nourrisson", "bambin", "bambin", "petit", null, null]);
+  assert.ok(R.photoValide(null) && R.photoValide("data:image/jpeg;base64,AAAA"));
+  for (const p of ["https://exemple.org/a.jpg", "data:image/svg+xml;base64,AAAA", "data:image/jpeg;base64,A\"onerror", 3, "data:image/jpeg;base64," + "A".repeat(90000)]) assert.ok(!R.photoValide(p));
+});

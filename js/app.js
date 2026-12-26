@@ -34,7 +34,19 @@
   }
   const bouton = (texte, action, classe) => el("button", { type: "button", className: "bouton " + (classe || ""), onclick: action }, texte);
   const lien = (texte, action) => el("button", { type: "button", className: "lien", onclick: action }, texte);
-  const badge = (e) => el("span", { className: "badge c-" + e.couleur, "aria-hidden": "true" }, Array.from(e.prenom.trim())[0].toUpperCase());
+  /* Le rond d'un enfant, à sa couleur : sa photo, sinon un dessin selon son âge, sinon son initiale.
+     L'initiale reste dans un coin quand le rond est assez grand. Le prénom est toujours écrit à côté. */
+  const SILHOUETTES = {
+    nourrisson: [["circle", { cx: 20, cy: 12, r: 6.5 }], ["path", { d: "M11 23Q20 17 29 23Q31 33 20 37Q9 33 11 23Z" }], ["path", { d: "M12 26Q20 26 27 34", class: "pli" }]],
+    bambin: [["circle", { cx: 20, cy: 11, r: 7 }], ["path", { d: "M14 20h12l2 11H12Z" }], ["path", { d: "M14 32H7M26 32h7M13 22l-4 5M27 22l4 5", class: "membre" }]],
+    petit: [["circle", { cx: 20, cy: 8.5, r: 5.5 }], ["path", { d: "M15 16h10v11H15Z" }], ["path", { d: "M17 26v10M23 26v10M15 18l-6 5M25 18l6 5", class: "membre" }]]
+  };
+  function badge(e, grand) {
+    const initiale = Array.from(e.prenom.trim())[0].toUpperCase(), age = R.trancheAge(e.dateNaissance, new Date());
+    const image = e.photo ? el("img", { src: e.photo, alt: "", draggable: false })
+      : age && svg("svg", { viewBox: "0 0 40 40", class: "silhouette a-" + age }, ...SILHOUETTES[age].map(([t, a]) => svg(t, a)));
+    return el("span", { className: "badge c-" + e.couleur + (grand ? " grand-badge" : "") + (e.photo ? " a-photo" : ""), "aria-hidden": "true" }, image || initiale, image && el("span", { className: "coin" }, initiale));
+  }
   function svg(nom, attributs, ...enfants) {
     const n = document.createElementNS("http://www.w3.org/2000/svg", nom);
     for (const [k, v] of Object.entries(attributs || {})) n.setAttribute(k, v);
@@ -918,9 +930,9 @@
     const enfant = enfantDe(fiche), maintenant = new Date();
     const evts = siens(enfant);
     const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
-    return [entete("Fiche", lien("Retour", aller("accueil"))),
+    return [entete("Fiche", estAdmin() && el("button", { type: "button", className: "lien", "aria-label": "Réglages de " + enfant.prenom, onclick: () => enAdmin(() => ouvrirEnfant(enfantDe(enfant.id))) }, "Réglages"), lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
-        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
+        el("div", { className: "qui c-" + enfant.couleur }, badge(enfant, true), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
         el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Soins prévus chaque jour"),
           !prevus.length && el("p", { className: "doux" }, "Rien de prévu." + (estAdmin() ? " Ajoute ici ce qui revient chaque jour, par exemple un bandage ou un médicament." : "")),
           prevus.map((x) => {
@@ -1422,6 +1434,37 @@
         jours.length > joursVisibles && bouton("Voir les jours précédents", () => { joursVisibles += 7; afficher(); }));
   }
 
+  /* Réduit une photo à un petit carré, pris au milieu. L'image est redessinée : le lieu et la date cachés dans le fichier d'origine n'y sont plus. */
+  async function reduirePhoto(fichier) {
+    let image;
+    try { image = await createImageBitmap(fichier); } catch (e) { throw new Error("Cette image ne peut pas être lue. Essaie avec une photo JPEG ou PNG."); }
+    const cote = Math.min(image.width, image.height), toile = el("canvas", { width: 160, height: 160 }), t = toile.getContext("2d");
+    t.fillStyle = "#fff"; t.fillRect(0, 0, 160, 160);
+    t.drawImage(image, (image.width - cote) / 2, (image.height - cote) / 2, cote, cote, 0, 0, 160, 160);
+    image.close();
+    const url = toile.toDataURL("image/jpeg", 0.82);
+    if (!R.photoValide(url)) throw new Error("Cette image ne peut pas être utilisée.");
+    return url;
+  }
+
+  function choixPhoto(enfant, apercu) {
+    let photo = (enfant && enfant.photo) || null;
+    const erreur = el("p", { className: "erreur", role: "alert", hidden: true }), vue = el("span", { className: "apercu-photo" });
+    const fichier = el("input", { type: "file", accept: "image/*", hidden: true, onchange: async () => {
+      const f = fichier.files[0];
+      fichier.value = "";
+      if (!f) return;
+      erreur.hidden = true;
+      try { photo = await reduirePhoto(f); } catch (e) { erreur.textContent = e.message; erreur.hidden = false; }
+      montrer();
+    } });
+    const choisir = bouton("Choisir une photo", () => fichier.click()), retirer = lien("Retirer la photo", () => { photo = null; montrer(); });
+    const montrer = () => { choisir.textContent = photo ? "Changer la photo" : "Choisir une photo"; retirer.hidden = !photo; vue.replaceChildren(badge(Object.assign({ prenom: "?" }, apercu(), { photo }), true)); };
+    montrer();
+    return { montrer, lire: () => photo, noeud: el("div", { className: "pile" }, el("div", { className: "ligne-photo" }, vue, choisir, retirer), fichier, erreur,
+      el("p", { className: "doux" }, "Sans photo, un dessin suit l'âge de l'enfant. La photo est réduite et reste sur cet appareil. Elle entre aussi dans tes sauvegardes : elles montrent alors son visage.")) };
+  }
+
   function ouvrirEnfant(enfant) {
     const pris = doc.enfants.map((e) => e.couleur);
     const prenom = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: enfant ? enfant.prenom : "" });
@@ -1430,8 +1473,10 @@
     const couleur = choix("Couleur", R.COULEURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)]), enfant ? enfant.couleur : R.COULEURS.find((c) => !pris.includes(c)) || R.COULEURS[0]);
     const allaite = choix("Allaité ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], !enfant || typeof enfant.allaite !== "boolean" ? "" : enfant.allaite ? "oui" : "non");
     const laitDefaut = choix("Lait proposé d'abord au biberon", [["", "Comme la dernière fois"], ["maternel", "Maternel"], ["artificiel", "Artificiel (poudre)"]], (enfant && enfant.laitDefaut) || "");
-    ouvrir(enfant ? "Modifier " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
-      champ("Prénom", prenom), couleur.noeud, allaite.noeud,
+    const photo = choixPhoto(enfant, () => ({ prenom: prenom.value.trim() || "?", couleur: couleur.lire(), dateNaissance: naissance.value || null }));
+    for (const n of [prenom, naissance, couleur.noeud]) n.addEventListener("change", photo.montrer);
+    ouvrir(enfant ? "Réglages de " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
+      champ("Prénom", prenom), photo.noeud, couleur.noeud, allaite.noeud,
       el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud,
       champ("Date de naissance (facultatif)", naissance),
       champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
@@ -1443,7 +1488,7 @@
         : "Cet enfant est archivé : son historique reste visible. Réactiver le remet sur l'accueil."),
       enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
-      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
+      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), photo: photo.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
       if (!champs.prenom) throw new Error("Indique un prénom.");
       const objet = enfant ? reviser(doc.enfants.find((e) => e.id === enfant.id), champs)
         : Object.assign({ id: R.nouvelId("enf"), fratrieId: doc.fratries[0] ? doc.fratries[0].id : null, statut: "actif", ordre: Math.max(0, ...doc.enfants.map((e) => e.ordre || 0)) + 1 }, champs, { suivi: R.suiviNeuf(meta, new Date()) });
@@ -1766,6 +1811,10 @@
           explique(el("strong", {}, "+2"), "Plus un nombre", "La place manque : il y a encore deux logos à cet endroit. « Voir la fiche » montre tout."),
           explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus."),
           explique(el("span", { className: "remarque" }, logo("biberon", 16)), "Phrase colorée", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo ». C'est un rappel choisi dans les réglages, pas un conseil.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Le rond de chaque enfant"),
+          [["nourrisson", "Nourrisson", "Jusqu'à 1 an."], ["bambin", "Bambin", "De 1 à 3 ans."], ["petit", "Petit enfant", "À partir de 3 ans."]].map(([a, nom, quand]) =>
+            explique(el("span", { className: "badge c-bleu" }, svg("svg", { viewBox: "0 0 40 40", class: "silhouette" }, ...SILHOUETTES[a].map(([t, x]) => svg(t, x)))), nom, quand)),
+          el("p", { className: "doux" }, "Le dessin suit la date de naissance. Sans date, on voit l'initiale. Une photo peut le remplacer : ouvre la fiche de l'enfant, puis « Réglages ».")),
         el("section", { className: "bloc" }, el("h2", {}, "Dans l'historique"),
           explique([logo("biberon", 20), el("strong", {}, "90")], "Nombre à côté d'un logo", "Pour le biberon, les ml bus. Pour le sommeil, les heures. Pour la température, les degrés. Pour le reste, le nombre de fois."),
           explique(el("strong", {}, "Filtre"), "Choisir ce qu'on voit", "Touche ce bouton pour ne voir qu'un ou plusieurs types, par exemple le biberon et le caca. La vue Mois en montre un seul à la fois."),

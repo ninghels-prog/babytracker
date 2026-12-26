@@ -410,7 +410,7 @@
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) ||
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !photoValide(e.photo) ||
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
@@ -451,6 +451,16 @@
   }
   const traces = (doc) => doc.espace.supprimes || [];
   const avecTraces = (doc, supprimes) => Object.assign({}, doc, { espace: Object.assign({}, doc.espace, { supprimes }) });
+
+  /* Pour choisir le dessin d'un enfant, et rien d'autre : ces âges ne disent rien de son développement. */
+  function trancheAge(naissance, maintenant) {
+    if (!naissance || naissance > versIso(maintenant).slice(0, 10)) return null;
+    const [a, m, j] = naissance.split("-").map(Number), n = new Date(maintenant);
+    const mois = (n.getFullYear() - a) * 12 + n.getMonth() - (m - 1) - (n.getDate() < j ? 1 : 0);
+    return mois < 12 ? "nourrisson" : mois < 36 ? "bambin" : "petit";
+  }
+  /* Une photo est une petite image JPEG rangée dans la fiche de l'enfant. Rien d'autre n'est accepté dans une sauvegarde. */
+  const photoValide = (p) => p === undefined || p === null || typeof p === "string" && p.length <= 80000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(p);
 
   /* Comment la tétée s'est passée, sein par sein. Absent ou null = non noté, ce qui n'est pas « moyenne ». */
   const QUALITES = ["difficile", "moyenne", "bonne"];
@@ -519,5 +529,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
