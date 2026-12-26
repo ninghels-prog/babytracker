@@ -350,17 +350,21 @@
 
     const un = unBiberon(enfant, bibs[0], propose.lait, "", suivre);
     const deux = unBiberon(enfant, bibs[1], autreLait(bibs[0] ? bibs[0].details.lait : propose.lait), ", 2e biberon", suivre);
-    /* On choisit d'abord le sein, un seul ou les deux. Une jauge de temps facultative s'ouvre alors pour chacun. */
-    const cote = (nom, choisi, min) => {
-      const c = el("input", { type: "checkbox", checked: !!(choisi || min), onchange: () => { if (!c.checked) temps.ecrire(null); montrer(); suivre(); } });
+    /* On choisit d'abord le sein, un seul ou les deux. Sa durée et son appréciation s'affichent alors, toutes deux facultatives. */
+    const cote = (nom, choisi, min, note) => {
+      const c = el("input", { type: "checkbox", checked: !!(choisi || min), onchange: () => { if (!c.checked) { temps.ecrire(null); qualite.ecrire(""); } montrer(); suivre(); } });
       const temps = jaugeMinutes("Durée, " + nom.toLowerCase() + " (min, facultatif)", min ?? null, { pas: 1, max: 45, reperes: ["0", "15", "30", "45 min"] }, suivre);
-      const montrer = () => { temps.noeud.hidden = !c.checked; };
+      const qualite = choix("Tétée, " + nom.toLowerCase() + " (facultatif)", [["", "Non noté"], ...R.QUALITES.map((q) => [q, q[0].toUpperCase() + q.slice(1)])], note || "", suivre);
+      const zone = el("div", { className: "pile un-sein" }, qualite.noeud, temps.noeud);
+      const montrer = () => { zone.hidden = !c.checked; };
       montrer();
-      const ecrire = (oui, v) => { c.checked = oui; temps.ecrire(v); montrer(); };
-      return { bouton: el("label", {}, c, el("span", {}, nom)), temps: temps.noeud, choisi: () => c.checked, lire: temps.lire, ecrire, copier: (o) => ecrire(o.choisi(), o.lire()) };
+      return { bouton: el("label", {}, c, el("span", {}, nom)), zone, choisi: () => c.checked, lire: temps.lire, qualite: () => qualite.lire() || null,
+        copier(o) { c.checked = o.choisi(); temps.ecrire(o.lire()); qualite.ecrire(o.qualite() || ""); montrer(); } };
     };
-    const gauche = cote("Sein gauche", t.seinGauche, t.minGauche), droite = cote("Sein droit", t.seinDroit, t.minDroite);
-    const ressenti = jauge("A tété (à ton impression)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: suivre });
+    const gauche = cote("Sein gauche", t.seinGauche, t.minGauche, t.qualiteGauche), droite = cote("Sein droit", t.seinDroit, t.minDroite, t.qualiteDroite);
+    const total = el("p", { className: "total-tetee", role: "status" });
+    /* Jusqu'à 0.20.0, une seule jauge valait pour toute la tétée : elle ne sert plus qu'à relire et corriger ces saisies. */
+    const ressenti = jauge("A tété, pour toute la tétée (ancienne jauge)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: suivre });
     /* Une ancienne tétée notée sans aucun détail reste valable. */
     const sansDetail = !!sein && !gauche.choisi() && !droite.choisi() && ressenti.lire() === null;
     const teteeActive = () => sansDetail || gauche.choisi() || droite.choisi() || ressenti.lire() !== null;
@@ -375,8 +379,7 @@
     const fB = el("div", { className: "pile partie", role: "group", "aria-label": "Biberon" }, sansTetee && el("strong", {}, "Biberon"), un.choixDuLait, rappel, un.noeud, plusSecond, zoneDeux, graduation);
     const fT = el("div", { className: "pile partie", role: "group", "aria-label": "Tétée" },
       el("div", { className: "avec-biberon" }, dessinTetee(), el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, droite.bouton)),
-      gauche.temps, droite.temps,
-      el("details", { open: ressenti.lire() !== null }, el("summary", {}, "Préciser (facultatif)"), ressenti.noeud));
+      gauche.zone, droite.zone, total, ressenti.lire() !== null && ressenti.noeud);
     /* Toucher un type ne garde que lui. « Ajouter aussi » affiche l'autre en plus. */
     const garder = (b) => () => { avecBiberon = b; avecTetee = !b; actualiser(); };
     const boutonB = el("button", { type: "button", className: "puce-logo", onclick: garder(true) }, logo("biberon", 30), "Biberon");
@@ -391,6 +394,9 @@
       boutonT.setAttribute("aria-pressed", String(avecTetee));
       fB.hidden = !avecBiberon;
       fT.hidden = !avecTetee;
+      const somme = R.totalTetee({ minGauche: gauche.lire(), minDroite: droite.lire() });
+      total.hidden = !somme;
+      total.textContent = somme ? "Total des deux seins : " + R.duree(somme * 60000) : "";
       suite.hidden = !avecBiberon && !avecTetee;
       aussi.hidden = sansTetee || avecBiberon === avecTetee;
       aussi.textContent = avecBiberon ? "Ajouter aussi une tétée" : "Ajouter aussi un biberon";
@@ -409,7 +415,7 @@
       note: parties.map((e) => e.note).filter(Boolean).join(" ; "),
       noeud: el("div", { className: "pile" }, !sansTetee && el("div", { className: "types-repas", role: "group", "aria-label": "Quel repas ?" }, boutonB, boutonT), fT, fB, aussi, suite),
       /* Un enfant non allaité garde son lait et ne reçoit pas de tétée : on ne lui copie que les quantités. */
-      copierVers(autre) { autre.recevoir({ un, deux, second, avecBiberon, avecTetee, gauche, droite, ressenti }); },
+      copierVers(autre) { autre.recevoir({ un, deux, second, avecBiberon, avecTetee, gauche, droite }); },
       recevoir(o) {
         second = o.second;
         if (!sansTetee) { avecBiberon = o.avecBiberon; avecTetee = o.avecTetee; }
@@ -417,13 +423,13 @@
         const avecLait = !sansTetee && !enfant.laitDefaut;
         o.un.copier(un, avecLait); o.deux.copier(deux, avecLait);
         if (!sansTetee) {
-          gauche.copier(o.gauche); droite.copier(o.droite); ressenti.ecrire(o.ressenti.lire());
+          gauche.copier(o.gauche); droite.copier(o.droite);
         }
         actualiser();
       },
       lire() {
         const lus = [];
-        if (avecTetee && teteeActive()) lus.push({ type: "allaitement", details: { seinGauche: gauche.choisi(), seinDroit: droite.choisi(), minGauche: gauche.lire(), minDroite: droite.lire(), quantiteTetee: ressenti.lire() } });
+        if (avecTetee && teteeActive()) lus.push({ type: "allaitement", details: { seinGauche: gauche.choisi(), seinDroit: droite.choisi(), minGauche: gauche.lire(), minDroite: droite.lire(), qualiteGauche: gauche.qualite(), qualiteDroite: droite.qualite(), quantiteTetee: ressenti.lire() } });
         if (avecBiberon && un.actif()) lus.push(un.lire());
         if (avecBiberon && second && deux.actif()) lus.push(deux.lire());
         const fin = ", ou décoche cet enfant en haut.";
@@ -742,12 +748,17 @@
   const ROTS = { oui: "rot fait", non: "pas de rot" };
   const LAITS = { maternel: "lait maternel", artificiel: "lait artificiel" };
   const niveau = (n) => NIVEAUX[n - 1].toLowerCase();
+  const nomQualite = (q) => R.QUALITES.includes(q) ? q : "";
   function texteRepas(e) {
     const d = e.details;
     if (e.type === "biberon") return d.mlBus + " ml bus";
-    const cotes = [["G", d.seinGauche, d.minGauche], ["D", d.seinDroit, d.minDroite]].filter(([, choisi, min]) => choisi || min).map(([c, , min]) => c + (min ? " " + min + " min" : ""));
-    return "Tétée" + (cotes.length ? " (" + cotes.join(", ") + ")" : "");
+    const cotes = [["G", d.seinGauche, d.minGauche, d.qualiteGauche], ["D", d.seinDroit, d.minDroite, d.qualiteDroite]].filter(([, choisi, min]) => choisi || min)
+      .map(([c, , min, qualite]) => [c, min && min + " min", nomQualite(qualite)].filter(Boolean).join(" "));
+    const total = R.totalTetee(d);
+    return "Tétée" + (total ? " " + R.duree(total * 60000) : "") + (cotes.length ? " (" + cotes.join(", ") + ")" : "");
   }
+  /* Le total et l'appréciation d'une tétée doivent se lire en entier, même là où les autres textes sont coupés. */
+  const aLireEnEntier = (e) => e.type === "allaitement" && !!(e.details.qualiteGauche || e.details.qualiteDroite || R.totalTetee(e.details));
   /* Toutes les parties d'un repas, sur une ligne. */
   function texteDernier(parties) {
     const rot = parties.map((e) => e.details.rot).find(Boolean);
@@ -987,7 +998,7 @@
       onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes, .frise")) basculer(); } },
       plusieurs ? el("button", { type: "button", className: "qui", id: "choix-" + enfant.id, "aria-pressed": String(choisi) }, identite) : el("div", { className: "qui" }, identite),
       el("div", { className: "repas" }, el("p", {}, logo(r.repas && r.repas.type === "allaitement" ? "tetee" : "biberon", 20), lu(r.repas ? "Dernier repas il y a" : "Dernier repas"), el("strong", { className: "grand" }, r.repas ? ilYA(r.repas.debut) : "–")),
-        r.repas && el("p", { className: "doux" }, texteDernier(parties))),
+        r.repas && el("p", { className: "doux" + (parties.some(aLireEnEntier) ? " entier" : "") }, texteDernier(parties))),
       el("div", { className: "resume" }, el("p", {}, el("span", { className: "doux" }, "24 h"), lu(" : bu"), " ", el("strong", {}, texteTotal(r.total24h))),
         (r.sommeilEnCours || r.sommeil) && el("p", {}, logo("sommeil", 14), " ", el("span", { className: "doux" }, r.sommeilEnCours ? "dort" : "éveil"), lu(" depuis"), " ", el("strong", {}, ilYA(r.sommeilEnCours ? r.sommeilEnCours.debut : r.sommeil.fin)))),
       el("div", { className: "resume" },
@@ -1268,7 +1279,7 @@
   /* Dans la fiche d'un enfant : une seule ligne par saisie, coupée si elle est trop longue. Le détail s'ouvre au toucher. */
   function ligneCourte(e) {
     const [principal, second] = texte(e), suite = [second, e.note].filter(Boolean).join(" · ");
-    return el("button", { type: "button", className: "ligne-courte", title: [principal, suite].filter(Boolean).join(", "), onclick: () => corriger(e) },
+    return el("button", { type: "button", className: "ligne-courte" + (aLireEnEntier(e) ? " entier" : ""), title: [principal, suite].filter(Boolean).join(", "), onclick: () => corriger(e) },
       el("time", {}, heure(e.debut)), logo(R.logosDe(e)[0] || "lange", 18),
       el("span", {}, el("strong", {}, principal), suite && " ", suite && el("span", { className: "doux" }, suite)));
   }

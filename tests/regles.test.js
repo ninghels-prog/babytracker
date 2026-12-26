@@ -380,3 +380,13 @@ test("supprimer un enfant : tout le sien part, rien des autres", () => {
   assert.deepEqual([avec.enfants.length, avec.evenements.length, avec.soins.length, avec.soins.find((s) => s.id === "s2").prevus.length, avec.espace.supprimes.length], [2, 3, 2, 2, 0]);
   assert.equal(R.erreurDocument(avec), null);
 });
+
+test("tétée : une appréciation par sein, et un total seulement si les deux durées sont notées", () => {
+  const t = tetee("t", "lea", 1);
+  assert.equal(R.erreurEvenement(t), null, "une ancienne tétée sans appréciation reste valable");
+  assert.equal(R.totalTetee(t.details), null);
+  Object.assign(t.details, { minDroite: 7, qualiteGauche: "bonne", qualiteDroite: null });
+  assert.equal(R.erreurEvenement(t), null);
+  assert.equal(R.totalTetee(t.details), 17);
+  t.details.qualiteDroite = "parfaite"; assert.ok(R.erreurEvenement(t));
+});

@@ -357,6 +357,7 @@
     }
     if (e.type === "allaitement") {
       if (![undefined, true, false].includes(d.seinGauche) || ![undefined, true, false].includes(d.seinDroit)) return "Le sein choisi n'est pas valable.";
+      if ([d.qualiteGauche, d.qualiteDroite].some((q) => q !== undefined && q !== null && !QUALITES.includes(q))) return "L'appréciation de la tétée n'est pas valable.";
       for (const m of [d.minGauche, d.minDroite]) {
         if (m !== null && !entier(m, 0, 180)) return "La durée d'une tétée va de 0 à 180 minutes par côté.";
       }
@@ -448,6 +449,11 @@
   const traces = (doc) => doc.espace.supprimes || [];
   const avecTraces = (doc, supprimes) => Object.assign({}, doc, { espace: Object.assign({}, doc.espace, { supprimes }) });
 
+  /* Comment la tétée s'est passée, sein par sein. Absent ou null = non noté, ce qui n'est pas « moyenne ». */
+  const QUALITES = ["difficile", "moyenne", "bonne"];
+  /* La somme n'a de sens que si les deux durées sont notées. */
+  const totalTetee = (d) => d.minGauche && d.minDroite ? d.minGauche + d.minDroite : null;
+
   /* Suppression définitive. Il ne reste qu'un identifiant tiré au hasard et une date, sans prénom ni donnée de santé :
      ils servent à demander avant qu'une ancienne sauvegarde ne fasse revenir l'enfant. */
   function supprimerEnfant(doc, enfantId, meta, maintenant) {
@@ -510,5 +516,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, totalTetee };
 });

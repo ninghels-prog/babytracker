@@ -224,6 +224,9 @@ summary::-webkit-details-marker { display: none; }
 }
 .exclusif:has(input:checked) input:not(:checked) + span { opacity: .5; background: var(--trait); }
 .seins { flex-direction: column; }
+.un-sein { gap: 8px; padding-top: 10px; border-top: 1px solid var(--trait); }
+.un-sein .choix { flex-wrap: nowrap; gap: 4px; } .un-sein .choix label { min-width: 0; } .un-sein .choix label > span { padding: 4px 2px; font-size: clamp(.76rem, 3.6vw, 1rem); }
+.total-tetee { font-weight: 600; }
 .choix input:disabled { cursor: not-allowed; }
 .choix input:disabled + span { opacity: .4; background: var(--trait); text-decoration: line-through; }
 .peau .neutre { fill: #a9adb2; }
@@ -359,3 +362,4 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .compte { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; font-size: .8rem; }
 .n3 .repas .grand { font-size: 1.08rem; } .n3 .repas .doux { -webkit-line-clamp: 1; } .n3 .remarque .logo { display: none; } .n3 .remarque { font-size: .76rem; }
 @media (max-width: 359px) { .n3 .badge, .n3 .resume .logo { display: none; } .n3 .repas .grand { font-size: 1rem; } .n3 .repas > p:first-child { gap: 3px; } .saisie { font-size: .62rem; letter-spacing: -.02em; } .actions .rang { gap: 4px; } }
+.ligne-courte.entier { padding-block: 6px; } .ligne-courte.entier > span { white-space: normal; } .enfant .repas .doux.entier { display: block; }
