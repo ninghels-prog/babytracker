@@ -181,7 +181,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .bu { font-size: 1.15rem; font-weight: 700; }
 .choix { display: flex; flex-wrap: wrap; gap: 6px; }
 .choix label { flex: 1 1 auto; position: relative; }
-.choix input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
+.choix input { position: absolute; z-index: 1; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
 .choix label > span {
   display: grid; place-items: center; min-height: 46px; padding: 6px 12px; border-radius: 10px;
   border: 1px solid var(--trait); background: var(--champ); text-align: center;
@@ -232,6 +232,8 @@ summary::-webkit-details-marker { display: none; }
   .avec-biberon .pas { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; }
   .avec-biberon .pas input { padding: 4px 0; }
 }
+.exclusif:has(input:checked) input:not(:checked) + span { opacity: .5; background: var(--trait); }
+.seins { flex-direction: column; }
 .choix input:disabled { cursor: not-allowed; }
 .choix input:disabled + span { opacity: .4; background: var(--trait); text-decoration: line-through; }
 .peau .neutre { fill: #a9adb2; }
@@ -245,6 +247,7 @@ summary::-webkit-details-marker { display: none; }
 .logo.l-pipi { fill: #d9a514; } .logo.l-caca { fill: #8a5a33; }
 .logo.l-tetee { fill: none; stroke: var(--rose); stroke-width: 3; }
 .logo.l-sommeil { fill: var(--violet); }
+.logo.l-marque { fill: var(--ocre); } .logo.l-marque .trace { stroke: var(--ocre); }
 .logo.l-lange .trace { stroke: var(--bleu); } .logo.l-rot .trace { stroke: var(--vert); }
 .legende { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 6px; }
 .puce-logo { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 58px; padding: 5px 2px; border-radius: 10px; border: 1px solid var(--trait); background: var(--carte); font-size: .74rem; line-height: 1.1; }
@@ -347,6 +350,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .second-biberon { border-top: 1px solid var(--trait); padding-top: 12px; }
 .allaite { width: 100%; } .allaite .adulte { fill: var(--c); opacity: .35; } .allaite .enfant-porte { fill: var(--c); }
 .allaite .bras { fill: none; stroke: var(--carte); stroke-width: 4; stroke-linecap: round; }
+.bloc.ramasse { gap: 0; padding-block: 10px; } .bloc.ramasse h2 { margin: 0 0 4px; } .bloc.ramasse p { margin: 0 0 2px; }
+.ligne-courte { display: grid; grid-template-columns: 3.1rem 24px minmax(0, 1fr); align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 2px 0; border: 0; border-top: 1px solid var(--trait); background: none; text-align: left; }
+.ligne-courte > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne-courte time { font-variant-numeric: tabular-nums; }
 </style>
 <script>
 /* L'ambiance de l'app : le fond, et le mode clair ou sombre.
@@ -561,6 +568,23 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return vivants(evenements).filter((e) => e.enfantId === repas.enfantId && e.repasId === repas.repasId && estRepas(e))
       .sort((a, b) => (a.rangRepas || 0) - (b.rangRepas || 0) || (a.id < b.id ? -1 : 1));
   }
+  /* Marques de lait en poudre d'un seul enfant : une entrée par changement, datée du premier
+     biberon noté avec cette marque. Tout vient des saisies, donc une correction met les dates à jour. */
+  const luMarques = new WeakMap();
+  const memeMarque = (a, b) => a.trim().toLocaleLowerCase("fr") === b.trim().toLocaleLowerCase("fr");
+  function changementsLait(evenements) {
+    if (luMarques.has(evenements)) return luMarques.get(evenements);
+    const r = [];
+    const liste = evenements.filter((e) => !e.suivi.supprimeLe && e.type === "biberon" && e.details.lait === "artificiel" && e.details.marque)
+      .sort((a, b) => debut(a) - debut(b) || (a.rangRepas || 0) - (b.rangRepas || 0) || (a.id < b.id ? -1 : 1));
+    for (const e of liste) {
+      const avant = r.length ? r[r.length - 1].marque : null;
+      if (avant === null || !memeMarque(avant, e.details.marque)) r.push({ id: e.id, marque: e.details.marque, depuis: e.debut, avant });
+    }
+    luMarques.set(evenements, r);
+    return r;
+  }
+
   const rotProposable = (parties, maintenant) => parties.every((e) => e.details.rot !== "oui") && parties.some((e) => peutNoterRot(e, maintenant));
 
   const derniereFois = (evenements, enfantId, genre, nom) => dernier(evenements, enfantId, (e) => e.type === genre && cleNom(e.details.nom) === cleNom(nom));
@@ -660,6 +684,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function bilanJour(evenements, jour, maintenant) {
     const de = decalerJour(jour, 0), a = decalerJour(jour, 1);
     const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
+    r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
     for (const k of ACTIVITES) r[k] = 0;
     for (const e of evenements) {
       if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
@@ -724,6 +749,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     let lait = (dernierBiberon && dernierBiberon.details.lait) || "maternel";
     if (enfant.allaite === true) lait = "maternel";
     if (enfant.allaite === false) lait = "artificiel";
+    if (enfant.laitDefaut) lait = enfant.laitDefaut;
     return { type, lait };
   }
 
@@ -753,8 +779,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     if (e.type === "biberon") {
       if (!entier(d.mlProposes, 1, 500)) return "Indique la quantité préparée (1 à 500 ml).";
       if (!entier(d.mlBus, 0, d.mlProposes)) return "Le reste doit être entre 0 et la quantité préparée.";
+      if (d.marque !== undefined && d.marque !== null && (typeof d.marque !== "string" || !d.marque.trim() || d.marque.length > 60)) return "La marque du lait n'est pas valable.";
     }
     if (e.type === "allaitement") {
+      if (![undefined, true, false].includes(d.seinGauche) || ![undefined, true, false].includes(d.seinDroit)) return "Le sein choisi n'est pas valable.";
       for (const m of [d.minGauche, d.minDroite]) {
         if (m !== null && !entier(m, 0, 180)) return "La durée d'une tétée va de 0 à 180 minutes par côté.";
       }
@@ -802,7 +830,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
     for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
@@ -865,7 +893,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait };
 });
 </script>
 <script>
@@ -1043,6 +1071,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   let doc = null, meta = null;
   const ecartes = new Set(); /* enfants décochés sur l'accueil ; vide = tous sélectionnés */
+  let ficheEntiere = false; /* fiche du jour : toutes les saisies, ou les six dernières */
   let ouvert = false; /* vrai quand le code admin vient d'être donné ; se referme en changeant d'écran */
   let vue = "accueil", fiche = null, horsVue = new Set(), joursVisibles = 7;
   let mode = "jour", jourVu = R.decalerJour(new Date(), 0), logoVu = null;
@@ -1290,18 +1319,33 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return { noeud: el("label", { className: "coche" }, c, el("span", {}, libelle)), lire: () => c.checked, ecrire: (v) => { c.checked = v; } };
   };
 
-  /* Un lait choisi grise l'autre, pour éviter un appui par erreur. « Changer » libère le choix. */
+  /* Le lait non choisi est grisé, mais un appui suffit pour basculer. */
   function choixLait(valeur, auChangement) {
-    const c = choix("Lait", Object.entries({ maternel: "Maternel", artificiel: "Artificiel (poudre)" }), valeur, () => montrer());
-    const changer = lien("Changer de lait", () => { c.ecrire(""); montrer(); c.noeud.querySelector("input").focus(); });
+    const c = choix("Lait", Object.entries({ maternel: "Maternel", artificiel: "Artificiel (poudre)" }), valeur, auChangement);
+    c.noeud.classList.add("exclusif");
+    return c;
+  }
+
+  /* Durée facultative avec un curseur. Le nombre, au-dessous, accepte la minute exacte et les durées plus longues.
+     Zéro ou vide -> null ; une saisie illisible reste NaN, pour que les règles la refusent. */
+  function jaugeMinutes(libelle, valeur, { pas, max, reperes }, auChangement) {
+    const m = nombre(libelle, valeur, pas, () => { montrer(); if (auChangement) auChangement(); }, true);
+    const duree = el("strong", {}), effacer = lien("Effacer", () => { m.ecrire(null); montrer(); if (auChangement) auChangement(); });
+    const curseur = m.noeud.querySelector(".curseur");
     const montrer = () => {
-      const v = c.lire();
-      for (const i of c.noeud.querySelectorAll("input")) i.disabled = v !== "" && i.value !== v;
-      changer.hidden = v === "";
-      auChangement();
+      const v = m.lire();
+      m.echelle({ pas, max });
+      const lu = v ? R.duree(v * 60000) : v === null || v === 0 ? "Non notée" : "À vérifier";
+      duree.textContent = lu;
+      curseur.setAttribute("aria-valuetext", lu);
+      curseur.classList.toggle("vide", !v);
+      effacer.hidden = !v && !Number.isNaN(v);
     };
-    c.noeud.append(changer);
-    return { noeud: c.noeud, lire: c.lire, ecrire(v) { c.ecrire(v); montrer(); }, montrer };
+    montrer();
+    m.noeud.classList.add("duree");
+    curseur.after(el("div", { className: "reperes", "aria-hidden": "true" }, reperes.map((t) => el("span", {}, t))));
+    m.noeud.firstChild.after(el("div", { className: "etat" }, duree, effacer));
+    return { noeud: m.noeud, lire: () => m.lire() === 0 ? null : m.lire(), ecrire(v) { m.ecrire(v); montrer(); } };
   }
 
   /* Une personne qui tient un bébé contre elle : des formes simples, sans détail du corps. */
@@ -1312,7 +1356,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     svg("circle", { cx: 78, cy: 58, r: 12, class: "enfant-porte" }),
     svg("path", { d: "M26 66Q22 104 52 102L82 92", class: "bras" }));
 
-  /* Un biberon : sa quantité, son reste et son lait. « suite » distingue les libellés du second. */
+  /* Marques déjà notées, pour les proposer pendant la frappe. La liste part vide. */
+  const marquesConnues = () => [...new Map(R.vivants(doc.evenements).filter((e) => e.type === "biberon" && e.details.marque)
+    .map((e) => [e.details.marque.toLocaleLowerCase("fr"), e.details.marque])).values()].sort((a, b) => a.localeCompare(b, "fr"));
+
+  /* Un biberon : son lait, sa marque si c'est de la poudre, sa quantité et son reste. « suite » distingue les libellés du second. */
   function unBiberon(enfant, source, laitPropose, suite, auChangement) {
     const d = source ? source.details : {};
     const bu = el("p", { className: "bu" });
@@ -1328,17 +1376,24 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     };
     const prepare = nombre("Préparé" + suite + " (ml)", source ? d.mlProposes : null, 10, calcul, true);
     const reste = nombre("Reste dans le biberon" + suite + " (ml)", source ? d.mlProposes - d.mlBus : 0, 10, calcul, true);
-    const lait = choixLait(source ? nomDe(LAITS, d.lait) && d.lait : laitPropose, () => calcul());
+    const lait = choixLait(source ? nomDe(LAITS, d.lait) && d.lait : laitPropose, () => { montrerLait(); calcul(); });
+    const derniereMarque = R.dernier(doc.evenements, enfant.id, (e) => e.type === "biberon" && e.details.lait === "artificiel" && !!e.details.marque);
+    const marque = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: (source ? d.marque : derniereMarque && derniereMarque.details.marque) || "" });
+    const liste = el("datalist", { id: R.nouvelId("marques") }, marquesConnues().map((m) => el("option", { value: m })));
+    marque.setAttribute("list", liste.id);
+    const zoneMarque = el("div", {}, champ("Marque de lait" + suite + " (facultatif)", marque), liste);
+    const montrerLait = () => { zoneMarque.hidden = lait.lire() !== "artificiel"; };
     return {
-      noeud: el("div", { className: "pile" }, el("div", { className: "avec-biberon" }, dessin.noeud, el("div", { className: "pile" }, prepare.noeud, reste.noeud, bu)), lait.noeud),
-      prepare, reste, lait, demarrer: () => lait.montrer(),
+      choixDuLait: el("div", { className: "pile" }, lait.noeud, zoneMarque),
+      noeud: el("div", { className: "avec-biberon" }, dessin.noeud, el("div", { className: "pile" }, prepare.noeud, reste.noeud, bu)),
+      prepare, reste, lait, marque, demarrer() { montrerLait(); calcul(); },
       /* À zéro, seule la quantité est demandée : la tétée reste visible à l'écran. */
-      deplier(oui) { for (const n of [reste.noeud, bu, lait.noeud]) n.hidden = !oui; },
+      deplier(oui) { for (const n of [reste.noeud, bu]) n.hidden = !oui; },
       /* Vide ou zéro : pas de biberon. Une saisie illisible compte, pour que l'erreur s'affiche. */
       actif: () => prepare.lire() !== null && prepare.lire() !== 0,
       vider() { prepare.ecrire(null); reste.ecrire(0); calcul(); },
-      copier(autre, avecLait) { autre.prepare.ecrire(prepare.lire()); autre.reste.ecrire(reste.lire()); if (avecLait) autre.lait.ecrire(lait.lire()); },
-      lire() { const p = prepare.lire(); return { type: "biberon", details: { lait: lait.lire() || null, mlProposes: p, mlBus: R.mlBus(p, reste.lire() ?? 0) } }; }
+      copier(autre, avecLait) { autre.prepare.ecrire(prepare.lire()); autre.reste.ecrire(reste.lire()); if (avecLait) autre.lait.ecrire(lait.lire()); if (!autre.marque.value) autre.marque.value = marque.value; autre.demarrer(); },
+      lire() { const p = prepare.lire(); return { type: "biberon", details: { lait: lait.lire() || null, marque: lait.lire() === "artificiel" ? marque.value.trim() || null : null, mlProposes: p, mlBus: R.mlBus(p, reste.lire() ?? 0) } }; }
     };
   }
 
@@ -1356,22 +1411,32 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
     const un = unBiberon(enfant, bibs[0], propose.lait, "", suivre);
     const deux = unBiberon(enfant, bibs[1], autreLait(bibs[0] ? bibs[0].details.lait : propose.lait), ", 2e biberon", suivre);
-    /* La case suit les jauges : y toucher la coche, la décocher les vide. Seule, elle note une tétée sans détail. */
-    const tete = el("input", { type: "checkbox", checked: !!sein, onchange: () => { if (!tete.checked) viderTetee(); suivre(); } });
-    const detailTetee = () => { if (ressenti.lire() !== null || gauche.lire() || droite.lire()) tete.checked = true; suivre(); };
-    const gauche = nombre("Sein gauche (min, facultatif)", t.minGauche ?? null, 1, detailTetee);
-    const droite = nombre("Sein droit (min, facultatif)", t.minDroite ?? null, 1, detailTetee);
-    const ressenti = jauge("A tété (à ton impression, facultatif)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: () => { if (pret) detailTetee(); } });
-    const viderTetee = () => { gauche.ecrire(null); droite.ecrire(null); ressenti.ecrire(null); tete.checked = false; };
+    /* On choisit d'abord le sein, un seul ou les deux. Une jauge de temps facultative s'ouvre alors pour chacun. */
+    const cote = (nom, choisi, min) => {
+      const c = el("input", { type: "checkbox", checked: !!(choisi || min), onchange: () => { if (!c.checked) temps.ecrire(null); montrer(); suivre(); } });
+      const temps = jaugeMinutes("Durée, " + nom.toLowerCase() + " (min, facultatif)", min ?? null, { pas: 1, max: 45, reperes: ["0", "15", "30", "45 min"] }, suivre);
+      const montrer = () => { temps.noeud.hidden = !c.checked; };
+      montrer();
+      const ecrire = (oui, v) => { c.checked = oui; temps.ecrire(v); montrer(); };
+      return { bouton: el("label", {}, c, el("span", {}, nom)), temps: temps.noeud, choisi: () => c.checked, lire: temps.lire, ecrire, copier: (o) => ecrire(o.choisi(), o.lire()) };
+    };
+    const gauche = cote("Sein gauche", t.seinGauche, t.minGauche), droite = cote("Sein droit", t.seinDroit, t.minDroite);
+    const ressenti = jauge("A tété (à ton impression)", t.quantiteTetee, bebe(false), bebe(true), { auChangement: suivre });
+    /* Ancienne tétée notée sans aucun détail : elle reste une tétée tant qu'on ne l'efface pas. */
+    let sansDetail = !!sein && !gauche.choisi() && !droite.choisi() && ressenti.lire() === null;
+    const teteeActive = () => sansDetail || gauche.choisi() || droite.choisi() || ressenti.lire() !== null;
+    const effacerTetee = lien("Effacer la tétée", () => { sansDetail = false; gauche.ecrire(false, null); droite.ecrire(false, null); ressenti.ecrire(null); actualiser(); });
 
-    const rappel = !existant && dernierBib && bouton(dernierBib.details.mlProposes + " ml, comme la dernière fois", () => { un.prepare.ecrire(dernierBib.details.mlProposes); un.lait.montrer(); });
-    const plusSecond = bouton("Ajouter un second biberon", () => { second = true; deux.lait.ecrire(autreLait(un.lait.lire())); actualiser(); });
+    const rappel = !existant && dernierBib && bouton(dernierBib.details.mlProposes + " ml, comme la dernière fois", () => { un.prepare.ecrire(dernierBib.details.mlProposes); un.demarrer(); });
+    const plusSecond = bouton("Ajouter un second biberon", () => { second = true; deux.lait.ecrire(autreLait(un.lait.lire())); deux.demarrer(); actualiser(); });
     const moinsSecond = lien("Retirer le second biberon", () => { second = false; deux.vider(); });
-    const zoneDeux = el("div", { className: "pile second-biberon" }, el("strong", {}, "Second biberon"), deux.noeud, moinsSecond);
+    const zoneDeux = el("div", { className: "pile second-biberon" }, el("strong", {}, "Second biberon"), deux.choixDuLait, deux.noeud, moinsSecond);
     const graduation = el("p", { className: "doux" }, "La graduation suit la taille des biberons selon l'âge. Ce n'est pas une quantité conseillée.");
-    const fB = el("fieldset", { className: "pile partie" }, el("strong", {}, "Biberon"), rappel, un.noeud, plusSecond, zoneDeux, graduation);
-    const fT = el("fieldset", { className: "pile partie" }, el("label", { className: "coche" }, tete, el("strong", {}, "Tétée")),
-      el("div", { className: "avec-biberon" }, dessinTetee(), ressenti.noeud), el("div", { className: "deux" }, gauche.noeud, droite.noeud));
+    const fB = el("fieldset", { className: "pile partie" }, el("strong", {}, "Biberon"), un.choixDuLait, rappel, un.noeud, plusSecond, zoneDeux, graduation);
+    const fT = el("fieldset", { className: "pile partie" }, el("strong", {}, "Tétée"),
+      el("div", { className: "avec-biberon" }, dessinTetee(), el("div", { className: "choix seins", role: "group", "aria-label": "Quel sein ? Un seul ou les deux" }, gauche.bouton, droite.bouton)),
+      gauche.temps, droite.temps,
+      el("details", { open: ressenti.lire() !== null }, el("summary", {}, "Préciser (facultatif)"), ressenti.noeud), effacerTetee);
     const permettre = () => { lesDeux = true; actualiser(); };
     const aussiT = bouton("Ajouter aussi une tétée", permettre), aussiB = bouton("Ajouter aussi un biberon", permettre);
     /* Enfant noté « non allaité » : la tétée n'est plus proposée, sauf pour corriger une ancienne saisie. */
@@ -1379,13 +1444,14 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const zoneB = [fB, aussiB], zoneT = sansTetee ? [] : [fT, aussiT];
 
     const actualiser = () => {
-      const b = un.actif() || (second && deux.actif()), s = tete.checked;
+      const b = un.actif() || (second && deux.actif()), s = teteeActive();
       if (!b && !s) lesDeux = false;
       fB.disabled = s && !b && !lesDeux;
       fT.disabled = b && !s && !lesDeux;
       aussiB.hidden = !fB.disabled;
       aussiT.hidden = !fT.disabled;
       if (rappel) rappel.hidden = b;
+      effacerTetee.hidden = !s;
       un.deplier(un.actif());
       graduation.hidden = !un.actif();
       plusSecond.hidden = second || !un.actif();
@@ -1402,22 +1468,23 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       note: parties.map((e) => e.note).filter(Boolean).join(" ; "),
       noeud: el("div", { className: "pile" }, (existant ? existant.type : propose.type) === "allaitement" ? [zoneT, zoneB].flat() : [zoneB, zoneT].flat(), rot.noeud, regurgite.noeud),
       /* Un enfant non allaité garde son lait et ne reçoit pas de tétée : on ne lui copie que les quantités. */
-      copierVers(autre) { autre.recevoir({ un, deux, second, lesDeux, tete, gauche, droite, ressenti }); },
+      copierVers(autre) { autre.recevoir({ un, deux, second, lesDeux, gauche, droite, ressenti }); },
       recevoir(o) {
         second = o.second; lesDeux = o.lesDeux;
-        o.un.copier(un, !sansTetee); o.deux.copier(deux, !sansTetee);
+        /* Le lait réglé dans la fiche de l'enfant et sa marque ne sont pas remplacés. */
+        const avecLait = !sansTetee && !enfant.laitDefaut;
+        o.un.copier(un, avecLait); o.deux.copier(deux, avecLait);
         if (!sansTetee) {
-          gauche.ecrire(o.gauche.lire()); droite.ecrire(o.droite.lire()); ressenti.ecrire(o.ressenti.lire());
-          tete.checked = o.tete.checked;
+          gauche.copier(o.gauche); droite.copier(o.droite); ressenti.ecrire(o.ressenti.lire());
         }
-        un.lait.montrer(); deux.lait.montrer();
+        actualiser();
       },
       lire() {
         const lus = [];
-        if (tete.checked) lus.push({ type: "allaitement", details: { minGauche: gauche.lire(), minDroite: droite.lire(), quantiteTetee: ressenti.lire() } });
+        if (teteeActive()) lus.push({ type: "allaitement", details: { seinGauche: gauche.choisi(), seinDroit: droite.choisi(), minGauche: gauche.lire(), minDroite: droite.lire(), quantiteTetee: ressenti.lire() } });
         if (un.actif()) lus.push(un.lire());
         if (second && deux.actif()) lus.push(deux.lire());
-        if (!lus.length) throw new Error(sansTetee ? "Indique la quantité préparée, ou décoche cet enfant en haut." : "Règle le biberon ou la tétée, ou décoche cet enfant en haut.");
+        if (!lus.length) throw new Error(sansTetee ? "Indique la quantité préparée, ou décoche cet enfant en haut." : "Règle le biberon ou choisis un sein, ou décoche cet enfant en haut.");
         /* Le rot et la régurgitation valent pour le repas : ils ne se notent qu'une fois. */
         lus.forEach((l, i) => Object.assign(l.details, i === lus.length - 1 ? { rot: rot.lire() || null, regurgite: regurgite.lire() } : { rot: null, regurgite: false }));
         return lus;
@@ -1586,23 +1653,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const puces = R.ACTIVITES.map((a) => el("button", { type: "button", className: "puce-logo", onclick: () => { activite = a; suivre(); if (a === "autre") nom.focus(); } }, logo(a, 24), LOGOS[a][0]));
     const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: d.nom || "" });
     const zoneNom = champ("Quelle activité ?", nom);
-    /* Jauge de 0 à 3 h. Le nombre, au-dessous, accepte la minute exacte et les durées plus longues. */
-    const minutes = nombre("Durée en minutes (facultatif)", d.minutes ?? null, 5, () => montrerDuree(), true);
-    const duree = el("strong", {}), effacer = lien("Effacer", () => { minutes.ecrire(null); montrerDuree(); });
-    const curseur = minutes.noeud.querySelector(".curseur");
-    const montrerDuree = () => {
-      const m = minutes.lire();
-      minutes.echelle({ pas: 5, max: 180 });
-      const lu = m ? R.duree(m * 60000) : m === null || m === 0 ? "Non notée" : "À vérifier";
-      duree.textContent = lu;
-      curseur.setAttribute("aria-valuetext", lu);
-      curseur.classList.toggle("vide", !m);
-      effacer.hidden = !m;
-    };
-    montrerDuree();
-    minutes.noeud.classList.add("duree");
-    curseur.after(el("div", { className: "reperes", "aria-hidden": "true" }, ["0", "1 h", "2 h", "3 h"].map((t) => el("span", {}, t))));
-    minutes.noeud.firstChild.after(el("div", { className: "etat" }, duree, effacer));
+    const minutes = jaugeMinutes("Durée en minutes (facultatif)", d.minutes ?? null, { pas: 5, max: 180, reperes: ["0", "1 h", "2 h", "3 h"] });
     const zoneAvis = el("div", { role: "status" });
     const suivre = () => {
       puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.ACTIVITES[i] === activite)));
@@ -1613,7 +1664,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return {
       noeud: el("div", { className: "pile" }, el("div", { className: "champ" }, el("span", {}, "Activité"), el("div", { className: "legende" }, puces)), zoneNom, zoneAvis, minutes.noeud),
       pour: (choisis) => { enfants = choisis; suivre(); },
-      lire: () => ({ type: "loisir", details: { activite, nom: activite === "autre" ? nom.value.trim() : null, minutes: minutes.lire() || null } })
+      lire: () => ({ type: "loisir", details: { activite, nom: activite === "autre" ? nom.value.trim() : null, minutes: minutes.lire() } })
     };
   }
 
@@ -1749,7 +1800,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function texteRepas(e) {
     const d = e.details;
     if (e.type === "biberon") return d.mlBus + " ml bus";
-    const cotes = [d.minGauche ? "G " + d.minGauche + " min" : "", d.minDroite ? "D " + d.minDroite + " min" : ""].filter(Boolean);
+    const cotes = [["G", d.seinGauche, d.minGauche], ["D", d.seinDroit, d.minDroite]].filter(([, choisi, min]) => choisi || min).map(([c, , min]) => c + (min ? " " + min + " min" : ""));
     return "Tétée" + (cotes.length ? " (" + cotes.join(", ") + ")" : "");
   }
   /* Toutes les parties d'un repas, sur une ligne. */
@@ -1764,7 +1815,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       const plus = [];
       if (e.type === "biberon") {
         if (d.mlBus !== d.mlProposes) plus.push("sur " + d.mlProposes + " préparés");
-        if (nomDe(LAITS, d.lait)) plus.push(LAITS[d.lait]);
+        if (nomDe(LAITS, d.lait)) plus.push(LAITS[d.lait] + (d.marque ? " " + d.marque : ""));
+        const c = d.marque && changementDe(e);
+        if (c) plus.push(c.avant === null ? "première marque notée" : "changement de marque (avant : " + c.avant + ")");
       } else if (d.quantiteTetee) plus.push(niveau(d.quantiteTetee));
       if (d.rot) plus.push(ROTS[d.rot]);
       if (d.regurgite) plus.push("a régurgité");
@@ -1785,6 +1838,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       nomDe(REVEILS, d.reveil) && "réveil : " + REVEILS[d.reveil].toLowerCase()].filter(Boolean).join(", ");
     return [e.fin ? nom + " : " + R.duree(Date.parse(e.fin) - Date.parse(e.debut)) : nom, plus];
   }
+  const changementDe = (e) => R.changementsLait(siens({ id: e.enfantId })).find((c) => c.id === e.id);
   function texteTotal(t) {
     const p = [];
     if (t.biberons || !t.tetees) p.push(t.ml + " ml");
@@ -1797,7 +1851,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function entete(titre, ...boutons) {
     return el("header", { className: "entete" }, el("h1", {}, titre), el("div", {}, boutons));
   }
-  const aller = (v) => () => { vue = v; ouvert = false; joursVisibles = 7; jourVu = R.decalerJour(new Date(), 0);
+  const aller = (v) => () => { vue = v; ouvert = ficheEntiere = false; joursVisibles = 7; jourVu = R.decalerJour(new Date(), 0);
     /* L'historique part de la sélection de l'accueil, puis garde la sienne : regarder un seul enfant ne change pas pour qui on note. */
     if (v === "historique") horsVue = new Set(doc.enfants.filter((e) => e.statut !== "actif" || ecartes.has(e.id)).map((e) => e.id));
     afficher(); scrollTo(0, 0); };
@@ -1818,7 +1872,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const evts = siens(enfant);
     const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
     const debutJour = R.decalerJour(maintenant, 0);
-    const duJour = evts.filter((e) => Date.parse(e.fin || e.debut) >= +debutJour || e.type === "sommeil" && !e.fin).sort((a, b) => Date.parse(b.debut) - Date.parse(a.debut));
+    const duJour = evts.filter((e) => Date.parse(e.fin || e.debut) >= +debutJour || e.type === "sommeil" && !e.fin).sort(plusRecent);
     const b = R.bilanJour(evts, maintenant, maintenant);
     return [entete("Fiche du jour", lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
@@ -1837,8 +1891,29 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
           }),
           estAdmin() && bouton("Ajouter un soin prévu", () => enAdmin(() => ouvrirPrevu(enfant))),
           prevus.length > 0 && el("p", { className: "doux" }, "« Non noté » ne veut pas dire « non fait »." + (estAdmin() ? " Touche un nom pour modifier ce qui est prévu." : ""))),
+        blocLait(enfant, evts),
         el("section", { className: "bloc" }, el("h2", {}, "Depuis minuit"), ORDRE.some((c) => b[c]) ? remplir(ORDRE, b, 9999, 1, 20) : el("p", { className: "doux" }, "Rien de noté aujourd'hui.")),
-        duJour.length > 0 && el("section", { className: "jour" }, duJour.map(ligne)))];
+        duJour.length > 0 && el("section", { className: "bloc ramasse" }, el("h2", {}, "Saisies du jour"),
+          (ficheEntiere ? duJour : duJour.slice(0, 6)).map(ligneCourte),
+          !ficheEntiere && duJour.length > 6 && lien("Voir les " + duJour.length + " saisies du jour", () => { ficheEntiere = true; afficher(); })),
+        lien("Historique de " + enfant.prenom, () => { mode = "liste"; aller("historique")(); horsVue = new Set(doc.enfants.filter((e) => e.id !== enfant.id).map((e) => e.id)); afficher(); }))];
+  }
+
+  /* Marques de lait en poudre : les dates et les faits, sans rien en conclure. */
+  function blocLait(enfant, evts) {
+    const c = R.changementsLait(evts).slice().reverse();
+    return c.length > 0 && el("section", { className: "bloc ramasse" }, el("h2", {}, "Lait en poudre"),
+      c.slice(0, 3).map((x, i) => el("p", { className: i ? "doux" : "" }, el("strong", {}, x.marque), " depuis le " + jourCourt(x.depuis))),
+      lien("Voir le lait et les selles", () => ouvrirLaitSelles(enfant, evts)));
+  }
+  const jourCourt = (d) => new Date(d).toLocaleDateString("fr-BE", { day: "numeric", month: "short", year: "numeric" });
+  function ouvrirLaitSelles(enfant, evts) {
+    const ids = new Set(R.changementsLait(evts).map((c) => c.id));
+    const depuis = +R.decalerJour(new Date(), -30);
+    const liste = evts.filter((e) => ids.has(e.id) || e.type === "couche" && e.details.selles && Date.parse(e.debut) >= depuis);
+    ouvrirDetail("Lait et selles : " + enfant.prenom, el("div", { className: "pile" },
+      el("p", { className: "doux" }, "Changements de marque, datés du premier biberon noté, et selles des 30 derniers jours. Ces dates ne prouvent pas un lien entre les deux. En cas de diarrhée ou de doute, demande un avis médical."),
+      parJours(liste).map(([j, l]) => el("section", { className: "jour" }, el("h2", {}, jourLong(new Date(j + "T12:00"))), l.map(ligne)))));
   }
 
   /* Un soin se note en un geste. Un médicament passe par la feuille de saisie, qui montre l'enfant, le nom, la dose et la dernière prise. */
@@ -1957,6 +2032,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const LOGOS = {
     biberon: ["Biberon", (t) => svg("svg", { viewBox: "0 0 24 30", width: t * 0.8, height: t }, svg("path", { d: "M9 7q0-5 3-6 3 1 3 6Z", class: "clair" }),
       svg("rect", { x: 6, y: 7, width: 12, height: 4, rx: 1 }), svg("path", { d: "M5 12h14v13q0 4-4 4H9q-4 0-4-4Z", class: "trace" }), svg("path", { d: "M7 18h10v7q0 2-2 2H9q-2 0-2-2Z" }))],
+    marque: ["Marque de lait", (t) => dessin24(t, ["path", { d: "M5 7h14v13.5H5Z", class: "trace" }], ["path", { d: "M4 3h16v4H4Z" }], ["path", { d: "M12 9.5c2 2.6 3 4 3 5.300a3 3 0 0 1-6 0c0-1.300 1-2.700 3-5.300Z" }])],
     tetee: ["Tétée", (t) => { const n = bebe(true); n.setAttribute("width", t); n.setAttribute("height", t); return n; }],
     lange: ["Lange", (t) => svg("svg", { viewBox: "0 0 32 26", width: t * 1.15, height: t * 0.95 }, svg("path", { d: "M2 3h28v8q-8 1-9 12h-10Q10 12 2 11Z", class: "trace" }),
       svg("path", { d: "M2 7h6M24 7h6" , class: "trace" }))],
@@ -2010,7 +2086,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   /* Un logo suivi de sa valeur. « largeur » est une estimation, pour savoir ce qui tient dans la case. */
-  const ORDRE = ["biberon", "tetee", "temperature", "medicament", "soin", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES];
+  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES];
   function valeur(cle, b, court) {
     if (cle === "sommeil") return b.sommeil < 3600000 ? "<1h" : Math.round(b.sommeil / 3600000) + "h";
     if (cle === "temperature") return b.tempMax.toFixed(1).replace(".", ",") + (court ? "" : "°");
@@ -2048,6 +2124,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const colonnes = enfants.map((enfant) => {
       const evts = siens(enfant).sort((a, b) => Date.parse(a.debut) - Date.parse(b.debut));
       const b = R.bilanJour(evts, jourVu, maintenant);
+      const changements = new Set(R.changementsLait(evts).map((c) => c.id));
       const piste = placer(el("div", { className: "piste" }), 0, h24);
       piste.style.backgroundSize = "100% " + px * 3 + "px";
       const groupes = [];
@@ -2062,7 +2139,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
           continue;
         }
         if (t < +jourVu || t >= +fin) continue;
-        const cles = R.logosDe(e).concat(logoVu === "lange" && e.type === "couche" ? ["lange"] : []).filter((c) => !logoVu || c === logoVu);
+        const cles = R.logosDe(e).concat(logoVu === "lange" && e.type === "couche" ? ["lange"] : [], changements.has(e.id) ? ["marque"] : []).filter((c) => !logoVu || c === logoVu);
         if (!cles.length) continue;
         const haut = Math.min(y(t), h24 - pas), g = groupes[groupes.length - 1];
         if (g && haut < g.haut + pas) { g.evts.push(e); g.noms.push(nom); g.cles.push(...cles); } else groupes.push({ haut, evts: [e], noms: [nom], cles });
@@ -2189,16 +2266,31 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       el("div", {}, el("strong", {}, principal), el("div", { className: "doux" }, [enfant.prenom, second, e.note].filter(Boolean).join(" · "))));
   }
 
-  function vueListe() {
+  /* Dans la fiche d'un enfant : une seule ligne par saisie, coupée si elle est trop longue. Le détail s'ouvre au toucher. */
+  function ligneCourte(e) {
+    const [principal, second] = texte(e), suite = [second, e.note].filter(Boolean).join(" · ");
+    return el("button", { type: "button", className: "ligne-courte", title: [principal, suite].filter(Boolean).join(", "), onclick: () => corriger(e) },
+      el("time", {}, heure(e.debut)), logo(R.logosDe(e)[0] || "lange", 18),
+      el("span", {}, el("strong", {}, principal), suite && " ", suite && el("span", { className: "doux" }, suite)));
+  }
+
+  /* À la même minute, la dernière saisie notée passe devant ; les parties d'un repas restent dans leur ordre. */
+  const plusRecent = (a, b) => Date.parse(b.debut) - Date.parse(a.debut) || Date.parse(b.suivi.creeLe) - Date.parse(a.suivi.creeLe) || (a.rangRepas || 0) - (b.rangRepas || 0);
+
+  /* Saisies rangées par jour, les plus récentes d'abord : [["2026-12-26", [...]], ...]. */
+  function parJours(evts) {
     const parJour = new Map();
-    const liste = R.vivants(doc.evenements).filter((e) => !horsVue.has(e.enfantId))
-      .sort((a, b) => Date.parse(b.debut) - Date.parse(a.debut));
-    for (const e of liste) {
+    for (const e of evts.slice().sort(plusRecent)) {
       const j = pourChamp(e.debut).slice(0, 10);
       if (!parJour.has(j)) parJour.set(j, []);
       parJour.get(j).push(e);
     }
-    const jours = Array.from(parJour);
+    return Array.from(parJour);
+  }
+
+  function vueListe() {
+    const liste = R.vivants(doc.evenements).filter((e) => !horsVue.has(e.enfantId));
+    const jours = parJours(liste);
     return el("div", { className: "pile" },
         !liste.length && el("p", { className: "doux" }, "Aucune saisie pour l'instant."),
         jours.slice(0, joursVisibles).map(([j, evts]) => el("section", { className: "jour" },
@@ -2216,9 +2308,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const prevue = el("input", { type: "date", value: (enfant && enfant.datePrevue) || "" });
     const couleur = choix("Couleur", R.COULEURS.map((c) => [c, c[0].toUpperCase() + c.slice(1)]), enfant ? enfant.couleur : R.COULEURS.find((c) => !pris.includes(c)) || R.COULEURS[0]);
     const allaite = choix("Allaité ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], !enfant || typeof enfant.allaite !== "boolean" ? "" : enfant.allaite ? "oui" : "non");
+    const laitDefaut = choix("Lait proposé d'abord au biberon", [["", "Comme la dernière fois"], ["maternel", "Maternel"], ["artificiel", "Artificiel (poudre)"]], (enfant && enfant.laitDefaut) || "");
     ouvrir(enfant ? "Modifier " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
       champ("Prénom", prenom), couleur.noeud, allaite.noeud,
-      el("p", { className: "doux" }, "« Non » propose le biberon et le lait artificiel, et masque la tétée. Tu peux changer ce réglage à tout moment."),
+      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud,
       champ("Date de naissance (facultatif)", naissance),
       champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
       enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
@@ -2226,7 +2319,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         feuille.close();
       }))),
     async () => {
-      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
+      const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
       if (!champs.prenom) throw new Error("Indique un prénom.");
       const objet = enfant ? reviser(doc.enfants.find((e) => e.id === enfant.id), champs)
         : Object.assign({ id: R.nouvelId("enf"), fratrieId: doc.fratries[0] ? doc.fratries[0].id : null, statut: "actif", ordre: Math.max(0, ...doc.enfants.map((e) => e.ordre || 0)) + 1 }, champs, { suivi: R.suiviNeuf(meta, new Date()) });

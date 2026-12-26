@@ -122,6 +122,23 @@
     return vivants(evenements).filter((e) => e.enfantId === repas.enfantId && e.repasId === repas.repasId && estRepas(e))
       .sort((a, b) => (a.rangRepas || 0) - (b.rangRepas || 0) || (a.id < b.id ? -1 : 1));
   }
+  /* Marques de lait en poudre d'un seul enfant : une entrée par changement, datée du premier
+     biberon noté avec cette marque. Tout vient des saisies, donc une correction met les dates à jour. */
+  const luMarques = new WeakMap();
+  const memeMarque = (a, b) => a.trim().toLocaleLowerCase("fr") === b.trim().toLocaleLowerCase("fr");
+  function changementsLait(evenements) {
+    if (luMarques.has(evenements)) return luMarques.get(evenements);
+    const r = [];
+    const liste = evenements.filter((e) => !e.suivi.supprimeLe && e.type === "biberon" && e.details.lait === "artificiel" && e.details.marque)
+      .sort((a, b) => debut(a) - debut(b) || (a.rangRepas || 0) - (b.rangRepas || 0) || (a.id < b.id ? -1 : 1));
+    for (const e of liste) {
+      const avant = r.length ? r[r.length - 1].marque : null;
+      if (avant === null || !memeMarque(avant, e.details.marque)) r.push({ id: e.id, marque: e.details.marque, depuis: e.debut, avant });
+    }
+    luMarques.set(evenements, r);
+    return r;
+  }
+
   const rotProposable = (parties, maintenant) => parties.every((e) => e.details.rot !== "oui") && parties.some((e) => peutNoterRot(e, maintenant));
 
   const derniereFois = (evenements, enfantId, genre, nom) => dernier(evenements, enfantId, (e) => e.type === genre && cleNom(e.details.nom) === cleNom(nom));
@@ -221,6 +238,7 @@
   function bilanJour(evenements, jour, maintenant) {
     const de = decalerJour(jour, 0), a = decalerJour(jour, 1);
     const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
+    r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
     for (const k of ACTIVITES) r[k] = 0;
     for (const e of evenements) {
       if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
@@ -285,6 +303,7 @@
     let lait = (dernierBiberon && dernierBiberon.details.lait) || "maternel";
     if (enfant.allaite === true) lait = "maternel";
     if (enfant.allaite === false) lait = "artificiel";
+    if (enfant.laitDefaut) lait = enfant.laitDefaut;
     return { type, lait };
   }
 
@@ -314,8 +333,10 @@
     if (e.type === "biberon") {
       if (!entier(d.mlProposes, 1, 500)) return "Indique la quantité préparée (1 à 500 ml).";
       if (!entier(d.mlBus, 0, d.mlProposes)) return "Le reste doit être entre 0 et la quantité préparée.";
+      if (d.marque !== undefined && d.marque !== null && (typeof d.marque !== "string" || !d.marque.trim() || d.marque.length > 60)) return "La marque du lait n'est pas valable.";
     }
     if (e.type === "allaitement") {
+      if (![undefined, true, false].includes(d.seinGauche) || ![undefined, true, false].includes(d.seinDroit)) return "Le sein choisi n'est pas valable.";
       for (const m of [d.minGauche, d.minDroite]) {
         if (m !== null && !entier(m, 0, 180)) return "La durée d'une tétée va de 0 à 180 minutes par côté.";
       }
@@ -363,7 +384,7 @@
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
       if (typeof e.prenom !== "string" || !e.prenom.trim() || !COULEURS.includes(e.couleur) ||
-          ![undefined, null, true, false].includes(e.allaite) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
+          ![undefined, null, true, false].includes(e.allaite) || ![undefined, null, "maternel", "artificiel"].includes(e.laitDefaut) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
     for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
@@ -426,5 +447,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait };
 });

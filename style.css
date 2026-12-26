@@ -169,7 +169,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .bu { font-size: 1.15rem; font-weight: 700; }
 .choix { display: flex; flex-wrap: wrap; gap: 6px; }
 .choix label { flex: 1 1 auto; position: relative; }
-.choix input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
+.choix input { position: absolute; z-index: 1; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
 .choix label > span {
   display: grid; place-items: center; min-height: 46px; padding: 6px 12px; border-radius: 10px;
   border: 1px solid var(--trait); background: var(--champ); text-align: center;
@@ -220,6 +220,8 @@ summary::-webkit-details-marker { display: none; }
   .avec-biberon .pas { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 4px; }
   .avec-biberon .pas input { padding: 4px 0; }
 }
+.exclusif:has(input:checked) input:not(:checked) + span { opacity: .5; background: var(--trait); }
+.seins { flex-direction: column; }
 .choix input:disabled { cursor: not-allowed; }
 .choix input:disabled + span { opacity: .4; background: var(--trait); text-decoration: line-through; }
 .peau .neutre { fill: #a9adb2; }
@@ -233,6 +235,7 @@ summary::-webkit-details-marker { display: none; }
 .logo.l-pipi { fill: #d9a514; } .logo.l-caca { fill: #8a5a33; }
 .logo.l-tetee { fill: none; stroke: var(--rose); stroke-width: 3; }
 .logo.l-sommeil { fill: var(--violet); }
+.logo.l-marque { fill: var(--ocre); } .logo.l-marque .trace { stroke: var(--ocre); }
 .logo.l-lange .trace { stroke: var(--bleu); } .logo.l-rot .trace { stroke: var(--vert); }
 .legende { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 6px; }
 .puce-logo { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 58px; padding: 5px 2px; border-radius: 10px; border: 1px solid var(--trait); background: var(--carte); font-size: .74rem; line-height: 1.1; }
@@ -335,3 +338,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .second-biberon { border-top: 1px solid var(--trait); padding-top: 12px; }
 .allaite { width: 100%; } .allaite .adulte { fill: var(--c); opacity: .35; } .allaite .enfant-porte { fill: var(--c); }
 .allaite .bras { fill: none; stroke: var(--carte); stroke-width: 4; stroke-linecap: round; }
+.bloc.ramasse { gap: 0; padding-block: 10px; } .bloc.ramasse h2 { margin: 0 0 4px; } .bloc.ramasse p { margin: 0 0 2px; }
+.ligne-courte { display: grid; grid-template-columns: 3.1rem 24px minmax(0, 1fr); align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 2px 0; border: 0; border-top: 1px solid var(--trait); background: none; text-align: left; }
+.ligne-courte > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ligne-courte time { font-variant-numeric: tabular-nums; }

@@ -184,7 +184,7 @@ test("bilan du jour : couches, repas et rots", () => {
   const rot = a(bib("a", "lea", 0, 100, 80)); rot.details.rot = "oui";
   const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
     a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
-  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 80, sommeil: 0,
+  assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
     jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0 });
   assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
 });
@@ -314,4 +314,22 @@ test("repas mixte : parties réunies, total additionné, un seul rot", () => {
   assert.equal(R.rotProposable([l[0], l[1]], N), true);
   l[0].details.rot = "oui";
   assert.equal(R.rotProposable([l[0], l[1]], N), false);
+});
+
+test("marque du lait : datée au premier biberon, sans tenir compte de la casse", () => {
+  const m = (id, h, marque, lait) => { const e = bib(id, "lea", h, 90, 90); e.details.lait = lait || "artificiel"; e.details.marque = marque; return e; };
+  const l = [m("d", 1, "Marque B"), m("a", 9, "Marque A"), m("b", 7, "marque a "), m("c", 5, "Marque B"), m("x", 6, null), m("z", 6, "Marque C", "maternel")];
+  const c = R.changementsLait(l);
+  assert.deepEqual(c.map((x) => [x.id, x.marque, x.avant]), [["a", "Marque A", null], ["c", "Marque B", "Marque A"]]);
+  assert.deepEqual(R.changementsLait([bib("v", "lea", 1, 90, 90)]), []);
+  assert.equal(R.erreurEvenement(l[0]), null);
+  assert.ok(R.erreurEvenement(m("e", 1, " ")));
+});
+
+test("lait par défaut de la fiche enfant, sein choisi sans durée", () => {
+  assert.equal(R.repasPropose({ allaite: false, laitDefaut: "maternel" }, null, null, null).lait, "maternel");
+  assert.equal(R.repasPropose({ allaite: true, laitDefaut: "artificiel" }, null, null, null).lait, "artificiel");
+  const t = tetee("t", "lea", 1); t.details = { seinGauche: true, seinDroit: false, minGauche: null, minDroite: null, regurgite: false };
+  assert.equal(R.erreurEvenement(t), null);
+  t.details.seinGauche = "oui"; assert.ok(R.erreurEvenement(t));
 });
