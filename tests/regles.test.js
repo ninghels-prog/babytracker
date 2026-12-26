@@ -190,7 +190,7 @@ test("bilan du jour : couches, repas et rots", () => {
   const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
     a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
   assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
-    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0 });
+    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
   assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
 });
 
@@ -419,4 +419,18 @@ test("dessin selon l'âge, et photo acceptée seulement en petit JPEG", () => {
     ["nourrisson", "nourrisson", "bambin", "bambin", "petit", null, null]);
   assert.ok(R.photoValide(null) && R.photoValide("data:image/jpeg;base64,AAAA"));
   for (const p of ["https://exemple.org/a.jpg", "data:image/svg+xml;base64,AAAA", "data:image/jpeg;base64,A\"onerror", 3, "data:image/jpeg;base64," + "A".repeat(90000)]) assert.ok(!R.photoValide(p));
+});
+
+test("humeurs : contrôle, en cours pendant trois heures, puis fin inconnue", () => {
+  const H = 3600000, T = new Date("2026-12-26T12:00:00+01:00");
+  const h = (humeur, il, fin) => Object.assign(evt("h" + il, "lea", "humeur", 1, { humeur }), { debut: R.versIso(new Date(+T - il * H)), fin: fin ? R.versIso(new Date(+T - fin * H)) : null });
+  assert.equal(R.erreurEvenement(h("pleure", 1), T), null);
+  assert.ok(R.erreurEvenement(h("triste", 1), T));
+  assert.ok(R.erreurEvenement(h("pleure", 1, 2), T));
+  assert.equal(R.finVue(h("pleure", 1), T), +T);
+  assert.equal(R.finVue(h("pleure", 4), T), +T - 4 * H, "fin oubliée : pas de durée inventée");
+  assert.equal(R.finVue(h("pleure", 4, 3), T), +T - 3 * H);
+  assert.equal(R.resumeEnfant([h("pleure", 1)], "lea", T).humeurEnCours.details.humeur, "pleure");
+  assert.equal(R.resumeEnfant([h("pleure", 4)], "lea", T).humeurEnCours, null);
+  assert.equal(R.bilanJour([h("pleure", 1), h("rit", 2, 1.5)], T, T).pleure, 1);
 });

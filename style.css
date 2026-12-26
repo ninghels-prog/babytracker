@@ -136,8 +136,8 @@ button.qui:not(.lien) { border: 0; background: none; padding: 0; text-align: lef
 }
 .actions .rang { display: flex; gap: 8px; justify-content: center; }
 .pour { text-align: center; font-weight: 600; font-size: .92rem; overflow-wrap: anywhere; }
-.actions .rang { gap: 5px; }
-.saisie { flex: 1 1 0; min-width: 0; max-width: 130px; min-height: 66px; padding: 5px 0; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: clamp(.72rem, 3.5vw, .95rem); font-weight: 500; line-height: 1.1; }
+.actions .rang { gap: 4px; }
+.saisie { flex: 1 1 0; min-width: 0; max-width: 130px; min-height: 66px; padding: 5px 0; display: grid; justify-items: center; align-content: center; gap: 3px; font-size: clamp(.68rem, 3.2vw, .95rem); font-weight: 500; line-height: 1.1; }
 .saisie .logos { display: flex; align-items: center; justify-content: center; gap: 1px; height: 31px; }
 #feuille-titre .logo { vertical-align: -5px; margin-right: 6px; }
 .annonce {
@@ -372,7 +372,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .repas .grand { white-space: nowrap; } .enfant { grid-template-columns: minmax(0, 1fr); } .resume p { overflow: hidden; text-overflow: ellipsis; }
 .compte { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; font-size: .8rem; }
 .n3 .repas .grand { font-size: 1.08rem; } .n3 .repas .doux { -webkit-line-clamp: 1; } .n3 .remarque .logo { display: none; } .n3 .remarque { font-size: .76rem; }
-@media (max-width: 359px) { .n3 .badge, .n3 .resume .logo { display: none; } .n3 .repas .grand { font-size: 1rem; } .n3 .repas > p:first-child { gap: 3px; } .saisie { font-size: .74rem; letter-spacing: -.02em; } .actions .rang { gap: 4px; } }
+@media (max-width: 359px) { .n3 .badge, .n3 .resume .logo { display: none; } .n3 .repas .grand { font-size: 1rem; } .n3 .repas > p:first-child { gap: 3px; } .saisie { font-size: .68rem; letter-spacing: -.04em; } .actions .rang { gap: 3px; } }
 .ligne-courte.entier { padding-block: 6px; } .ligne-courte.entier > span { white-space: normal; } .enfant .repas .doux.entier { display: block; }
 .explique { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0; } .explique + .explique { border-top: 1px solid var(--trait); }
 .explique .dessin { display: flex; align-items: center; justify-content: center; gap: 2px; } .explique p > * { display: block; }
@@ -384,3 +384,13 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 @media (max-width: 359px) { .entete:has(.aide) h1 { font-size: 1.05rem; } .entete:has(.aide) .lien:not(.aide) { padding-inline: 4px; font-size: .84rem; } }
 .heures .items { margin-bottom: 8px; } .autre-jour { font-size: .82rem; font-weight: 700; color: var(--doux); padding-top: 8px; }
 .types-repas.trois { grid-template-columns: repeat(3, minmax(0, 1fr)); } .types-repas.trois .puce-logo { font-size: clamp(.8rem, 3.5vw, 1rem); }
+.logo.l-joyeux, .logo.l-rit { fill: var(--ocre); } .logo.l-joyeux .trace, .logo.l-rit .trace { stroke: var(--ocre); } .h-joyeux, .h-rit { --h: var(--ocre); }
+.logo.l-calme { fill: var(--vert); } .logo.l-calme .trace { stroke: var(--vert); } .h-calme { --h: var(--vert); }
+.logo.l-calin { fill: var(--rose); } .logo.l-calin .trace { stroke: var(--rose); } .h-calin { --h: var(--rose); }
+.logo.l-fatigue { fill: var(--violet); } .logo.l-fatigue .trace { stroke: var(--violet); } .h-fatigue { --h: var(--violet); }
+.logo.l-agite { fill: var(--alerte); } .logo.l-agite .trace { stroke: var(--alerte); } .h-agite { --h: var(--alerte); }
+.logo.l-boude { fill: var(--doux); } .logo.l-boude .trace { stroke: var(--doux); } .h-boude { --h: var(--doux); }
+.logo.l-pleure { fill: var(--bleu); } .logo.l-pleure .trace { stroke: var(--bleu); } .h-pleure { --h: var(--bleu); }
+.piste .humeur { position: absolute; z-index: 1; right: 1px; width: 16px; display: flex; justify-content: center; align-items: flex-start; padding-top: 1px; border-radius: 6px; background: color-mix(in srgb, var(--h) 26%, transparent); }
+.explique .humeur { width: 18px; height: 40px; display: flex; justify-content: center; padding-top: 3px; border-radius: 6px; background: color-mix(in srgb, var(--h) 26%, transparent); }
+@media (max-width: 389px) { .saisie .logos svg:first-child:nth-last-child(3), .saisie .logos svg:first-child:nth-last-child(3) ~ svg { width: 13px; } .saisie .logos { gap: 0; } }

@@ -663,6 +663,17 @@
   }
 
   /* Une seule activité pour tous les enfants choisis. */
+  function detailsHumeur(existant) {
+    let humeur = existant ? existant.details.humeur : "";
+    const puces = R.HUMEURS.map((h) => el("button", { type: "button", className: "puce-logo", onclick: () => { humeur = h; suivre(); } }, logo(h, 28), LOGOS[h][0]));
+    const suivre = () => puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.HUMEURS[i] === humeur)));
+    suivre();
+    return {
+      noeud: el("div", { className: "champ" }, el("span", {}, "Humeur"), el("div", { className: "legende" }, puces)),
+      pour() {},
+      lire: () => ({ type: "humeur", details: { humeur } })
+    };
+  }
   function detailsLoisir(existant) {
     const d = existant ? existant.details : {};
     let activite = d.activite || "", enfants = [];
@@ -692,6 +703,7 @@
        Dès qu'on en a écarté un, le choix est volontaire et il est repris. */
     temperature: { titre: "Température", details: detailsTemperature, sensible: true },
     loisir: { titre: "Loisir", commun: detailsLoisir },
+    humeur: { titre: "Humeur", commun: detailsHumeur },
     soin: { titre: "Soin ou médicament", details: detailsPageSoin, sensible: true,
       aide: "L'app garde la trace de ce que tu donnes. Elle ne vérifie ni la dose ni le délai entre deux prises : suis la notice ou l'avis médical." }
   };
@@ -739,8 +751,9 @@
       !seul && el("div", { className: "pour-qui", role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), el("div", { className: "puces" }, blocs.map((b) => b.puce))),
       genre === "sommeil"
         ? el("div", { className: "pile" }, el("div", { className: "deux" }, champ("Endormi à", quand), champ("Réveillé à (vide = dort encore)", fin)), periode.noeud)
+        : genre === "humeur" ? el("div", { className: "pile" }, commun.noeud, el("div", { className: "deux" }, champ("Début", quand), champ("Fin (vide = en cours)", fin)))
         : champ("Heure", quand),
-      commun && commun.noeud, types && types.noeud, zoneBlocs);
+      genre !== "humeur" && commun && commun.noeud, types && types.noeud, zoneBlocs);
 
     ouvrir(existant ? "Corriger : " + s.titre.toLowerCase() : types ? "Soin" : s.titre, contenu, async () => {
       const maintenant = new Date();
@@ -749,9 +762,9 @@
       if (!retenus.length) throw new Error("Choisis au moins un enfant, en haut.");
       const debut = lireHeure(quand, existant ? existant.debut : R.versIso(ouvertA));
       let reveil = null;
-      if (genre === "sommeil" && fin.value) reveil = lireHeure(fin, existant && existant.fin);
+      if ((genre === "sommeil" || genre === "humeur") && fin.value) reveil = lireHeure(fin, existant && existant.fin);
       const groupe = retenus.length > 1 ? R.nouvelId("grp") : null;
-      const aGarder = [];
+      const aGarder = [], closes = [];
       const retires = [];
       const prets = retenus.flatMap((b) => {
         const nommer = (m) => new Error(seul || existant || commun ? m : b.enfant.prenom + " : " + m);
@@ -778,9 +791,15 @@
             const autre = R.resumeEnfant(doc.evenements.filter((x) => x.id !== e.id), e.enfantId, maintenant).sommeilEnCours;
             if (autre) throw new Error(b.enfant.prenom + " a déjà un sommeil en cours. Note d'abord son réveil.");
           }
+          /* Une nouvelle humeur termine celle qui était en cours. */
+          if (e.type === "humeur" && !existant) {
+            const autre = R.resumeEnfant(doc.evenements, e.enfantId, maintenant).humeurEnCours;
+            if (autre && Date.parse(autre.debut) < Date.parse(debut)) closes.push(reviser(courant(autre), { fin: debut }));
+          }
           return e;
         });
       }).concat(retires.map((e) => reviser(e, { supprimeLe: R.versIso(maintenant) })));
+      prets.push(...closes);
       const avant = new Map(prets.map((e) => [e.id, courant(e)]));
       await appliquer([...prets.map((objet) => ({ collection: "evenements", objet })), ...aGarder.map((objet) => ({ collection: "soins", objet }))]);
       annoncer(existant ? "Correction enregistrée." : (types ? LOGOS[types.lire()][0] : s.titre) + " : " + retenus.map((b) => b.enfant.prenom).join(", "),
@@ -801,6 +820,16 @@
       await changer([reviser(e, { fin: R.versIso(maintenant) })]);
       annoncer("Réveil noté : " + enfantDe(e.enfantId).prenom, () => essayer(() => changer([reviser(courant(e), { fin: null })])),
         () => ouvrirSaisie("sommeil", courant(e), true));
+    });
+  }
+
+  function finirHumeur(humeur) {
+    return essayer(async () => {
+      const e = courant(humeur), maintenant = new Date();
+      if (+maintenant - Date.parse(e.debut) < 1000) return;
+      await changer([reviser(e, { fin: R.versIso(maintenant) })]);
+      annoncer(LOGOS[e.details.humeur][0] + ", fin notée : " + enfantDe(e.enfantId).prenom, () => essayer(() => changer([reviser(courant(e), { fin: null })])),
+        () => ouvrirSaisie("humeur", courant(e)));
     });
   }
 
@@ -861,6 +890,10 @@
     if (e.type === "medicament") return [d.nom, texteDose(d)];
     if (e.type === "soin") return [d.nom, "soin"];
     if (e.type === "loisir") return [nomActivite(d), d.minutes ? R.duree(d.minutes * 60000) : "loisir"];
+    if (e.type === "humeur") {
+      const nom = LOGOS[d.humeur][0], long = R.finVue(e, new Date()) - Date.parse(e.debut);
+      return [nom + (e.fin ? " : " + R.duree(long) : ""), e.fin ? "jusqu'à " + heure(e.fin) : long ? "en cours" : "fin non notée"];
+    }
     const nom = nomDe(PERIODES, d.periode) || "Sieste";
     const plus = [e.fin ? "jusqu'à " + heure(e.fin) : "en cours", nomDe(LIEUX, d.lieu).toLowerCase(),
       nomDe(HUMEURS, d.endormissement) && "endormissement : " + HUMEURS[d.endormissement].toLowerCase(),
@@ -912,7 +945,7 @@
     const montrer = () => {
       const maintenant = new Date(), de = +maintenant - heuresFiche * 3600000;
       const passes = evts.filter((e) => Date.parse(e.debut) <= +maintenant).sort(plusRecent);
-      const liste = passes.filter((e) => Date.parse(e.fin || e.debut) >= de || e.type === "sommeil" && !e.fin);
+      const liste = passes.filter((e) => R.finVue(e, maintenant) >= de);
       const b = R.bilanEntre(evts, de, +maintenant + 1, maintenant);
       const nom = heuresFiche === 1 ? "Dernière heure" : heuresFiche + " dernières heures";
       titre.textContent = nom;
@@ -1023,11 +1056,21 @@
 
   /* « Repas après le dodo » : les mots des habitudes, choisies par les parents. */
   const PREVOIR = { repas: "Repas", sommeil: "Dodo", couche: "Couche", loisir: "Jeu" };
-  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], loisir: ["jeu"] };
+  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], loisir: ["jeu"], humeur: ["joyeux"] };
   const nomHabitude = (h) => PREVOIR[h.prevoir] + " après " + PREVOIR[h.apres].toLowerCase();
 
   const HEURES_FRISE = 6;
   const colonnesAccueil = () => { const n = actifs().length; return n <= 3 ? Math.max(1, n) : 2; };
+
+  /* Les humeurs se rangent en barres, à droite de la colonne. Une barre courte garde la place de son visage et pousse la suivante. */
+  function poserHumeurs(barres, hauteur, poser) {
+    let bas = 0;
+    for (const [e, de, a] of barres) {
+      const haut = Math.min(Math.max(de, bas), hauteur - 16), long = Math.max(16, Math.min(a, hauteur) - haut);
+      poser(e, haut, long, logo(e.details.humeur, 14));
+      bas = haut + long + 1;
+    }
+  }
 
   /* Frise des dernières heures : le temps descend, « maintenant » est en bas. Ce n'est qu'un aperçu : les saisies se corrigent depuis la fiche. */
   function frise(enfant, evts, maintenant) {
@@ -1037,7 +1080,7 @@
     const largeur = (Math.min(760, document.documentElement.clientWidth) - 32 - 8 * (n - 1)) / n - 18;
     const y = (t) => (Math.max(t, de) - de) / (+maintenant - de) * hauteur;
     const placer = (noeud, haut, h) => { noeud.style.top = haut + "px"; if (h) noeud.style.height = h + "px"; return noeud; };
-    const vus = evts.filter((e) => Date.parse(e.debut) <= +maintenant && (e.type === "sommeil" && !e.fin || Date.parse(e.fin || e.debut) >= de));
+    const vus = evts.filter((e) => Date.parse(e.debut) <= +maintenant && R.finVue(e, maintenant) >= de);
     const piste = placer(el("span", { className: "piste", "aria-hidden": "true" }), 0, hauteur);
     const h = new Date(de);
     h.setMinutes(0, 0, 0);
@@ -1045,7 +1088,7 @@
       const heureT = new Date(t).getHours();
       piste.append(placer(el("span", { className: "heure" }, heureT % 2 === 0 && y(t) > 6 && y(t) < hauteur - 8 && el("span", {}, heureT + "h")), y(t)));
     }
-    const groupes = [];
+    const groupes = [], barresHumeur = [];
     for (const e of vus.slice().sort((a, b) => Date.parse(a.debut) - Date.parse(b.debut))) {
       const t = Date.parse(e.debut);
       if (e.type === "sommeil") {
@@ -1053,11 +1096,13 @@
         piste.append(placer(el("span", { className: "dodo" }, long >= 15 && logo("sommeil", 11)), haut, long));
         continue;
       }
+      if (e.type === "humeur") { barresHumeur.push([e, y(t), y(R.finVue(e, maintenant))]); continue; }
       const cles = R.logosDe(e).filter((c) => ORDRE_DEPART.includes(c)), haut = Math.min(y(t), hauteur - pas), g = groupes[groupes.length - 1];
       if (!cles.length) cles.push("lange");
       if (g && haut < g.haut + pas) g.cles.push(...cles); else groupes.push({ haut, cles: [...cles] });
     }
-    const places = Math.max(1, Math.floor((largeur - 34) / pas));
+    poserHumeurs(barresHumeur, hauteur, (e, haut, long, dessin) => piste.append(placer(el("span", { className: "humeur h-" + e.details.humeur }, dessin), haut, long)));
+    const places = Math.max(1, Math.floor((largeur - 34 - (barresHumeur.length ? 17 : 0)) / pas));
     for (const g of groupes) {
       const tri = ORDRE.filter((c) => g.cles.includes(c)), montres = tri.length > places ? tri.slice(0, Math.max(1, places - 1)) : tri;
       piste.append(placer(el("span", { className: "evt" }, montres.map((c) => {
@@ -1099,6 +1144,7 @@
         r.repas && el("p", { className: "doux" + (parties.some(aLireEnEntier) ? " entier" : "") }, texteDernier(parties))),
       el("div", { className: "resume" }, el("p", {}, el("span", { className: "doux" }, "24 h"), lu(" : bu"), " ", el("strong", {}, texteTotal(r.total24h))),
         (r.sommeilEnCours || r.sommeil) && el("p", {}, logo("sommeil", 14), " ", el("span", { className: "doux" }, r.sommeilEnCours ? "dort" : "éveil"), lu(" depuis"), " ", el("strong", {}, ilYA(r.sommeilEnCours ? r.sommeilEnCours.debut : r.sommeil.fin)))),
+      r.humeurEnCours && el("div", { className: "resume" }, el("p", {}, logo(r.humeurEnCours.details.humeur, 14), " ", el("span", { className: "doux" }, LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase()), lu(" depuis"), " ", el("strong", {}, ilYA(r.humeurEnCours.debut)))),
       el("div", { className: "resume" },
         recent(r.temperature) && el("p", {}, logo("temperature", 14), " ", el("strong", {}, degres(r.temperature.details.valeur)), " ", lu("il y a "), el("span", { className: "doux" }, ilYA(r.temperature.debut))),
         recent(r.medicament) && el("p", {}, logo("medicament", 14), " ", el("strong", {}, r.medicament.details.nom + ", " + texteDose(r.medicament.details)), " ", el("span", { className: "doux" }, "il y a " + ilYA(r.medicament.debut)))),
@@ -1108,7 +1154,8 @@
       el("div", { className: "gestes" },
         el("button", { type: "button", className: "bouton", "aria-label": "Voir la fiche : " + enfant.prenom + (prevus.length ? ", soins notés : " + faits + "/" + prevus.length : ""), onclick: () => { fiche = enfant.id; aller("fiche")(); } }, "Voir la fiche", prevus.length > 0 && el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
         r.repas && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
-        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours))));
+        r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours)),
+        r.humeurEnCours && bouton("Fin : " + LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase(), () => finirHumeur(r.humeurEnCours))));
   }
 
   function rappelSauvegarde(maintenant) {
@@ -1137,6 +1184,7 @@
 
   /* Les logos remplacent le texte ; leur nom reste écrit dans la légende et lu par les lecteurs d'écran. */
   const dessin24 = (t, ...formes) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, ...formes.map(([nom, a]) => svg(nom, a)));
+  const visage = (t, ...traits) => dessin24(t, ["circle", { cx: 12, cy: 12, r: 10, class: "trace" }], ...traits);
   const LOGOS = {
     biberon: ["Biberon", (t) => svg("svg", { viewBox: "0 0 24 30", width: t * 0.8, height: t }, svg("path", { d: "M9 7q0-5 3-6 3 1 3 6Z", class: "clair" }),
       svg("rect", { x: 6, y: 7, width: 12, height: 4, rx: 1 }), svg("path", { d: "M5 12h14v13q0 4-4 4H9q-4 0-4-4Z", class: "trace" }), svg("path", { d: "M7 18h10v7q0 2-2 2H9q-2 0-2-2Z" }))],
@@ -1159,7 +1207,15 @@
     histoire: ["Histoire", (t) => dessin24(t, ["path", { d: "M3 4h18v12h-9l-5 5v-5H3Z", class: "trace" }], ["path", { d: "M7 8.5h10M7 12h6", class: "trace" }])],
     livre: ["Livre", (t) => dessin24(t, ["path", { d: "M12 6Q7 3 2 5v14q5-2 10 1Z" }], ["path", { d: "M12 6q5-3 10-1v14q-5-2-10 1Z", class: "trace" }])],
     ecran: ["Écran", (t) => dessin24(t, ["rect", { x: 2, y: 4, width: 20, height: 13, rx: 2, class: "trace" }], ["path", { d: "M10 7.5l5 3-5 3ZM8 20h8v1.5H8Z" }])],
-    autre: ["Autre", (t) => dessin24(t, ["path", { d: "M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.7L12 17.5l-5.9 3.3 1.3-6.7L2.5 9.5l6.6-.8Z", class: "trace" }])]
+    autre: ["Autre", (t) => dessin24(t, ["path", { d: "M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.7L12 17.5l-5.9 3.3 1.3-6.7L2.5 9.5l6.6-.8Z", class: "trace" }])],
+    joyeux: ["Joyeux", (t) => visage(t, ["circle", { cx: 8.5, cy: 10, r: 1.4 }], ["circle", { cx: 15.5, cy: 10, r: 1.4 }], ["path", { d: "M7.5 14q4.5 4.5 9 0", class: "trace" }])],
+    rit: ["Rit", (t) => visage(t, ["path", { d: "M6.5 10.500l2-2 2 2M13.5 10.500l2-2 2 2", class: "trace" }], ["path", { d: "M7 13.500h10q-1 5-5 5t-5-5Z" }])],
+    calme: ["Calme", (t) => visage(t, ["path", { d: "M6.5 9.500q2 2 4 0M13.5 9.500q2 2 4 0", class: "trace" }], ["path", { d: "M9 15.500q3 1.5 6 0", class: "trace" }])],
+    calin: ["Câlin", (t) => dessin24(t, ["path", { d: "M12 21C3 14.5 2 10 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 2-1 6.5-10 13Z" }])],
+    fatigue: ["Fatigué", (t) => visage(t, ["path", { d: "M6.5 9.500h4M13.5 9.500h4", class: "trace" }], ["ellipse", { cx: 12, cy: 15.5, rx: 2.2, ry: 2.8 }])],
+    agite: ["Agité", (t) => visage(t, ["circle", { cx: 8.5, cy: 10, r: 1.4 }], ["circle", { cx: 15.5, cy: 10, r: 1.4 }], ["path", { d: "M6.5 16l2.2-2 2.2 2 2.2-2 2.2 2 2.2-2", class: "trace" }])],
+    boude: ["Boude", (t) => visage(t, ["path", { d: "M6 7.500l4 2M18 7.500l-4 2", class: "trace" }], ["circle", { cx: 8.5, cy: 11.5, r: 1.2 }], ["circle", { cx: 15.5, cy: 11.5, r: 1.2 }], ["path", { d: "M8.5 17q3.5-2.5 7 0", class: "trace" }])],
+    pleure: ["Pleure", (t) => visage(t, ["path", { d: "M6.5 9q2 1.8 4 0M13.5 9q2 1.8 4 0", class: "trace" }], ["ellipse", { cx: 12, cy: 16.5, rx: 3, ry: 2 }], ["path", { d: "M7.5 12v5M16.5 12v5", class: "trace" }])]
   };
   function logo(cle, taille) {
     const n = LOGOS[cle][1](taille);
@@ -1210,7 +1266,7 @@
   }
 
   /* Un logo suivi de sa valeur. « largeur » est une estimation, pour savoir ce qui tient dans la case. */
-  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES];
+  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "peau", "pipi", "caca", "sommeil", "lange", "rot", ...R.ACTIVITES, ...R.HUMEURS];
   const ORDRE_DEPART = ORDRE.filter((c) => c !== "rot");
   function valeur(cle, b, court) {
     if (cle === "sommeil") return b.sommeil < 3600000 ? "<1h" : Math.round(b.sommeil / 3600000) + "h";
@@ -1252,7 +1308,7 @@
       const changements = new Set(R.changementsLait(evts).map((c) => c.id));
       const piste = placer(el("div", { className: "piste" }), 0, h24);
       piste.style.backgroundSize = "100% " + px * 3 + "px";
-      const groupes = [];
+      const groupes = [], barresHumeur = [];
       for (const e of evts) {
         const t = Date.parse(e.debut);
         const nom = enfant.prenom + ", " + heure(e.debut) + ", " + texte(e).filter(Boolean).join(", ");
@@ -1263,13 +1319,22 @@
           piste.append(placer(el("button", { type: "button", className: "dodo", "aria-label": nom, title: nom, onclick: () => corriger(e) }, h >= 15 && logo("sommeil", 11)), haut, h));
           continue;
         }
+        if (e.type === "humeur") {
+          const f = R.finVue(e, maintenant);
+          if (t < +fin && (f > +jourVu || t >= +jourVu) && (!logosVus.size || logosVus.has(e.details.humeur))) barresHumeur.push([e, y(t), y(f), nom]);
+          continue;
+        }
         if (t < +jourVu || t >= +fin) continue;
         const cles = clesVues(e, changements);
         if (!cles.length) continue;
         const haut = Math.min(y(t), h24 - pas), g = groupes[groupes.length - 1];
         if (g && haut < g.haut + pas) { g.evts.push(e); g.noms.push(nom); g.cles.push(...cles); } else groupes.push({ haut, evts: [e], noms: [nom], cles });
       }
-      const places = Math.max(1, Math.floor((lCol - 16) / pas));
+      poserHumeurs(barresHumeur, h24, (e, haut, long, dessin) => {
+        const nom = barresHumeur.find((b) => b[0] === e)[3];
+        piste.append(placer(el("button", { type: "button", className: "humeur h-" + e.details.humeur, "aria-label": nom, title: nom, onclick: () => corriger(e) }, dessin), haut, long));
+      });
+      const places = Math.max(1, Math.floor((lCol - 16 - (barresHumeur.length ? 17 : 0)) / pas));
       for (const g of groupes) {
         const nombre = new Map();
         for (const c of g.cles) nombre.set(c, (nombre.get(c) || 0) + 1);
@@ -1784,6 +1849,8 @@
     ["Sommeil", "sommeil", { sommeil: "Une sieste ou une nuit. On note l'heure où le bébé s'endort, puis son réveil." }],
     ["Loisir", "loisir", { jeu: "Un moment de jeu.", decouverte: "Découvrir un objet, un son ou une matière.", promenade: "Une sortie, à pied ou en poussette.",
       histoire: "Une histoire racontée.", livre: "Un livre regardé ou lu ensemble.", ecran: "Du temps devant un écran : télévision, tablette ou téléphone.", autre: "Une autre activité, dont on écrit le nom." }],
+    ["Humeur", "humeur", { joyeux: "Il sourit, il est de bonne humeur.", rit: "Il rit aux éclats.", calme: "Il est éveillé et tranquille.", calin: "Il veut être dans les bras.", fatigue: "Il bâille ou se frotte les yeux.",
+      agite: "Il bouge beaucoup, il a du mal à se poser.", boude: "Il fait la moue.", pleure: "Il pleure." }],
     ["Soin", "soin", { temperature: "Une température mesurée. Dans l'historique, c'est la plus haute du jour qui s'affiche.", medicament: "Un médicament donné, avec sa dose. L'app ne vérifie pas la dose.", soin: "Un soin, par exemple un bandage ou un lavage de nez." }]
   ];
   /* Le filtre suit l'ordre des boutons. ORDRE, lui, dit quoi montrer d'abord quand la place manque. */
@@ -1806,6 +1873,7 @@
           explique(rond(true), "Enfant choisi", "Les boutons du bas notent pour lui. Touche sa carte pour l'écarter."),
           explique(rond(false), "Enfant écarté", "Sa carte est estompée. Les boutons du bas ne notent rien pour lui."),
           explique(el("span", { className: "dodo" }, logo("sommeil", 11)), "Barre violette", "Le bébé a dormi pendant ce temps. Plus la barre est longue, plus il a dormi."),
+          explique(el("span", { className: "humeur h-joyeux" }, logo("joyeux", 14)), "Barre avec un visage", "Une humeur, du début à la fin. Si la fin n'est pas notée après trois heures, seul le visage reste, sans durée."),
           explique(el("strong", {}, "18h"), "Les dernières heures", "Le temps descend : le plus ancien est en haut, maintenant est en bas."),
           explique(el("span", { className: "marque" }, logo("pipi", 22), el("sup", {}, "2")), "Petit chiffre", "La même chose a été notée plusieurs fois à peu près au même moment, ici deux fois."),
           explique(el("strong", {}, "+2"), "Plus un nombre", "La place manque : il y a encore deux logos à cet endroit. « Voir la fiche » montre tout."),
@@ -2039,7 +2107,7 @@
 
   async function demarrer() {
     /* Le même logo que dans l'historique et la frise, avec un mot court. Le nom complet reste lu à voix haute. */
-    barre.append(pourQui, el("div", { className: "rang" }, [["couche", "Couche"], ["repas", "Repas"], ["sommeil", "Sommeil"], ["loisir", "Loisir"], ["soin", "Soin", "Soin, température, médicament"]]
+    barre.append(pourQui, el("div", { className: "rang" }, [["couche", "Couche"], ["repas", "Repas"], ["sommeil", "Sommeil"], ["loisir", "Loisir"], ["humeur", "Humeur"], ["soin", "Soin", "Soin, température, médicament"]]
       .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "aria-label": "+ " + (nom || mot), onclick: () => saisirDepuisBarre(genre) },
         el("span", { className: "logos" }, LOGOS_GENRE[genre].map((c) => logo(c, [0, 30, 23, 16][LOGOS_GENRE[genre].length]))), el("span", {}, mot)))));
     try {

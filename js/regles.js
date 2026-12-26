@@ -9,8 +9,10 @@
   const VERSION_FORMAT = 2;
   const COLLECTIONS = ["fratries", "enfants", "personnes", "acces", "appareils", "soins", "evenements"];
   const COULEURS = ["orange", "bleu", "vert", "violet", "rose", "ocre"];
-  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir"];
+  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur"];
   const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "ecran", "autre"];
+  /* Ce qu'on observe, sans l'interpréter. */
+  const HUMEURS = ["joyeux", "rit", "calme", "calin", "fatigue", "agite", "boude", "pleure"];
   const HEURE = 3600000;
   const JOUR = 24 * HEURE;
 
@@ -211,6 +213,12 @@
     return r;
   }
 
+  /* Une humeur sans fin est en cours pendant trois heures. Ensuite, on considère que sa fin a été oubliée : on n'invente pas de durée. */
+  const DELAI_HUMEUR = 3 * HEURE;
+  const humeurEnCours = (e, maintenant) => e.type === "humeur" && !e.fin && debut(e) <= +maintenant && +maintenant - debut(e) < DELAI_HUMEUR;
+  /* Fin à dessiner. Sans durée connue, c'est le début. */
+  const finVue = (e, maintenant) => e.fin ? Date.parse(e.fin) : e.type === "sommeil" || humeurEnCours(e, maintenant) ? +maintenant : debut(e);
+
   function resumeEnfant(evenements, enfantId, maintenant) {
     const t = +maintenant;
     const siens = vivants(evenements).filter((e) => e.enfantId === enfantId);
@@ -222,6 +230,7 @@
       medicament: dernier(siens, enfantId, (e) => e.type === "medicament"),
       soin: dernier(siens, enfantId, (e) => e.type === "soin"),
       sommeil: dernier(siens, enfantId, (e) => e.type === "sommeil" && !!e.fin),
+      humeurEnCours: dernier(siens, enfantId, (e) => humeurEnCours(e, maintenant)),
       total24h: consommation(siens.filter((e) => debut(e) > t - JOUR && debut(e) <= t))
     };
   }
@@ -250,6 +259,7 @@
     const d = e.details;
     if (["sommeil", "temperature", "medicament", "soin"].includes(e.type)) return [e.type];
     if (e.type === "loisir") return [d.activite];
+    if (e.type === "humeur") return [d.humeur];
     if (e.type === "couche") return [d.urine && "pipi", d.selles && "caca", (d.posterieurRougeur > 0 || d.posterieurBoutons > 0) && "peau"].filter(Boolean);
     return [e.type === "biberon" ? "biberon" : "tetee", d.rot === "oui" && "rot"].filter(Boolean);
   }
@@ -259,7 +269,7 @@
   function bilanEntre(evenements, de, a, maintenant) {
     const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
     r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
-    for (const k of ACTIVITES) r[k] = 0;
+    for (const k of [...ACTIVITES, ...HUMEURS]) r[k] = 0;
     for (const e of evenements) {
       if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
       for (const l of logosDe(e)) r[l]++;
@@ -371,6 +381,7 @@
       const erreur = erreurDose(d);
       if (erreur) return erreur;
     }
+    if (e.type === "humeur" && !HUMEURS.includes(d.humeur)) return "Choisis une humeur.";
     if (e.type === "loisir") {
       if (!ACTIVITES.includes(d.activite)) return "Choisis une activité.";
       if (d.activite === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Indique le nom de l'activité.";
@@ -529,5 +540,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, finVue, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
