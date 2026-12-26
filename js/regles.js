@@ -360,6 +360,7 @@
     if (e.type === "allaitement") {
       if (![undefined, true, false].includes(d.seinGauche) || ![undefined, true, false].includes(d.seinDroit)) return "Le sein choisi n'est pas valable.";
       if ([d.qualiteGauche, d.qualiteDroite].some((q) => q !== undefined && q !== null && !QUALITES.includes(q))) return "L'appréciation de la tétée n'est pas valable.";
+      if (![undefined, null, "gauche", "droit"].includes(d.premierSein) || (d.premierSein && !(d.seinGauche && d.seinDroit))) return "L'ordre des seins n'est pas valable.";
       for (const m of [d.minGauche, d.minDroite]) {
         if (m !== null && !entier(m, 0, 180)) return "La durée d'une tétée va de 0 à 180 minutes par côté.";
       }

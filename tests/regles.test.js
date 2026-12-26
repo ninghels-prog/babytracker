@@ -404,3 +404,11 @@ test("bilan sur les dernières heures : passe minuit et coupe le sommeil au bord
   assert.deepEqual([b(6).ml, b(6).biberon, b(6).sommeil], [90, 1, H]);
   assert.deepEqual([b(24).ml, b(24).biberon, b(24).sommeil], [150, 2, 3 * H]);
 });
+
+test("tétée : l'ordre des seins demande les deux seins", () => {
+  const t = tetee("t", "lea", 1);
+  Object.assign(t.details, { seinGauche: true, seinDroit: true, premierSein: "droit" });
+  assert.equal(R.erreurEvenement(t), null);
+  t.details.seinGauche = false; assert.ok(R.erreurEvenement(t));
+  t.details.premierSein = null; assert.equal(R.erreurEvenement(t), null);
+});

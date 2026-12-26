@@ -244,7 +244,7 @@ summary::-webkit-details-marker { display: none; }
 .logo .trace { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; }
 .logo .clair { fill: var(--doux); }
 .logo.l-pipi { fill: #d9a514; } .logo.l-caca { fill: #8a5a33; }
-.logo.l-tetee { fill: none; stroke: var(--rose); stroke-width: 3; }
+.logo.l-tetee { --c: var(--rose); } .logo.l-tetee .adulte { opacity: .5; }
 .logo.l-sommeil { fill: var(--violet); }
 .logo.l-marque { fill: var(--ocre); } .logo.l-marque .trace { stroke: var(--ocre); }
 .logo.l-lange .trace { stroke: var(--bleu); } .logo.l-rot .trace { stroke: var(--vert); }
@@ -343,8 +343,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .partie { border: 1px solid var(--trait); border-radius: 16px; padding: 10px; }
 .partie > .pile, .partie { min-width: 0; }
 .second-biberon { border-top: 1px solid var(--trait); padding-top: 12px; }
-.allaite { width: 100%; } .allaite .adulte { fill: var(--c); opacity: .35; } .allaite .enfant-porte { fill: var(--c); }
-.allaite .bras { fill: none; stroke: var(--carte); stroke-width: 4; stroke-linecap: round; }
+.allaite { width: 100%; } .adulte { fill: var(--c); opacity: .35; } .enfant-porte { fill: var(--c); stroke: none; } .enfant-porte path { stroke: var(--c); stroke-linecap: round; fill: none; } .enfant-porte circle { stroke: var(--carte); stroke-width: 3; } .enfant-porte.second { opacity: .55; }
+.rang-sein { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 6px; border-radius: 50%; background: var(--sur-accent); color: var(--accent); font-size: .85rem; font-weight: 700; }
 .bloc.ramasse { gap: 0; padding-block: 10px; } .bloc.ramasse h2 { margin: 0 0 4px; } .bloc.ramasse p { margin: 0 0 2px; }
 .ligne-courte { display: grid; grid-template-columns: 3.1rem 24px minmax(0, 1fr); align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 2px 0; border: 0; border-top: 1px solid var(--trait); background: none; text-align: left; }
 .ligne-courte > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
