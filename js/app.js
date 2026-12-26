@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons;
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons, P = self.Rappels;
   const stockage = self.Stockage.stockageLocal("babytracker-multi");
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
@@ -1816,6 +1816,61 @@
       el("p", { className: "doux" }, "Un petit son peut confirmer ce que tu notes. Ce choix ne vaut que pour cet appareil."), mode.noeud, suite);
   }
 
+  /* ---------- Rappels ---------- */
+
+  /* Une même habitude pour plusieurs enfants ne fait qu'un rappel. */
+  function regrouper(paires) {
+    const par = new Map();
+    for (const [enfant, h] of paires) { const nom = nomHabitude(h); if (!par.has(nom)) par.set(nom, { habitude: h, nom, enfants: [] }); par.get(nom).enfants.push(enfant); }
+    return [...par.values()];
+  }
+  let dejaRappeles = null;
+  /* Prévient quand une habitude vient d'arriver, app ouverte. Au lancement, l'accueil les montre déjà : rien ne sonne. */
+  function verifierRappels() {
+    if (!doc || document.hidden || feuille.open || !annonce.hidden) return;
+    const maintenant = new Date();
+    const dus = actifs().flatMap((e) => R.attentes(siens(e), e, maintenant).map((h) => [e, h])), cle = ([e, h]) => e.id + " " + nomHabitude(h);
+    const nouveaux = dejaRappeles ? dus.filter((x) => !dejaRappeles.has(cle(x))) : [];
+    dejaRappeles = new Set(dus.map(cle));
+    if (!P.actifs() || !nouveaux.length) return;
+    annoncer("Rappel : " + regrouper(nouveaux).map((g) => g.nom + " (" + g.enfants.map((e) => e.prenom).join(", ") + ")").join(" ; "));
+    clearTimeout(minuterie);
+    annonce.append(lien("OK", () => { annonce.hidden = true; }));
+    S.rappeler(R.estLaNuit(actifs()[0], maintenant));
+  }
+  const aHeure = () => regrouper(actifs().flatMap((e) => habitudesDe(e).filter((h) => h.moment).map((h) => [e, h])));
+  function ouvrirAgenda() {
+    const plages = R.plagesDe(actifs()[0]);
+    const lignes = aHeure().sort((x, y) => plages[x.habitude.moment][0] < plages[y.habitude.moment][0] ? -1 : 1).map((g) => {
+      const c = coche(g.nom, true), quand = el("input", { type: "time", value: plages[g.habitude.moment][0], "aria-label": "Heure : " + g.nom });
+      return { g, c, quand, noeud: el("div", { className: "son" }, c.noeud, quand) };
+    });
+    const prenoms = coche("Écrire les prénoms", false);
+    const jours = choix("Pendant", [["30", "30 jours"], ["90", "90 jours"], ["", "Sans fin"]], "30");
+    ouvrir("Rappels dans l'agenda", el("div", { className: "pile" },
+      el("p", { className: "doux" }, "L'agenda sonnera chaque jour à ces heures, même si l'app est fermée. Il ne sait pas ce qui est déjà noté."),
+      el("div", {}, lignes.map((l) => l.noeud)), jours.noeud, prenoms.noeud,
+      el("p", { className: "doux" }, "Un agenda est souvent copié sur Internet, chez Google ou Apple par exemple, et parfois partagé. Choisis de préférence un agenda personnel. Pour changer ou arrêter les rappels, supprime-les dans l'agenda.")), async () => {
+      const pris = lignes.filter((l) => l.c.lire());
+      if (!pris.length) throw new Error("Choisis au moins un rappel.");
+      if (pris.some((l) => !l.quand.value)) throw new Error("Indique une heure pour chaque rappel.");
+      const texte = P.agenda(pris.map(({ g, quand }) => ({ cle: [g.habitude.prevoir, g.habitude.apres, g.habitude.moment].filter(Boolean).join("-"), heure: quand.value,
+        titre: g.nom + (prenoms.lire() ? " : " + g.enfants.map((e) => e.prenom).join(", ") : "") })), Number(jours.lire()) || null, new Date());
+      if (await donnerFichier(new File([texte], "rappels-bebes.ics", { type: "text/calendar" }))) annoncer("Ouvre le fichier « rappels-bebes.ics », puis accepte de l'ajouter à ton agenda.");
+    });
+  }
+  function blocRappels() {
+    const garder = (oui) => { if (!oui) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); };
+    const dans = coche("Me prévenir quand l'app est ouverte", P.actifs()), son = coche("Avec un petit son", S.lire().rappel);
+    dans.noeud.addEventListener("change", () => { garder(P.changer(dans.lire())); son.noeud.hidden = !dans.lire() || !S.possible(); if (!dans.lire()) { son.ecrire(false); garder(S.changer({ rappel: false })); } });
+    son.noeud.addEventListener("change", () => { garder(S.changer({ rappel: son.lire() })); if (son.lire()) S.ecouter("rappel"); });
+    son.noeud.hidden = !P.actifs() || !S.possible();
+    return actifs().length > 0 && el("section", { className: "bloc" }, el("h2", {}, "Rappels"),
+      el("p", { className: "doux" }, "Ils suivent vos habitudes. L'app ne peut pas sonner quand elle est fermée : pour cela, envoie les heures dans l'agenda du téléphone."),
+      dans.noeud, son.noeud,
+      aHeure().length ? bouton("Ajouter à l'agenda du téléphone", ouvrirAgenda) : el("p", { className: "doux" }, "Pour l'agenda, ajoute d'abord une habitude avec un moment, par exemple « Repas à midi ». Cela se fait dans « Vos habitudes »" + (estAdmin() ? "." : ", avec un responsable admin.")));
+  }
+
   function blocAmbiance() {
     const garder = (nouveau) => { if (!A.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); };
     const clarte = choix("Clair ou sombre", A.CLARTES, A.lire().clarte, () => { garder({ clarte: clarte.lire() }); montrer(); });
@@ -1928,7 +1983,8 @@
           explique(el("span", { className: "remarque" }, logo("biberon", 16)), "Phrase colorée", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo » ou « Dodo l'après-midi ». C'est un rappel choisi dans les réglages, pas un conseil.")),
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
-          el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter.")),
+          el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter."),
+          el("p", {}, "Dans les réglages, « Rappels » peut te prévenir quand l'app est ouverte, ou envoyer ces heures dans l'agenda du téléphone, qui sonnera même si l'app est fermée.")),
         el("section", { className: "bloc" }, el("h2", {}, "Les sons"),
           el("p", {}, "Au départ, l'app est muette. Dans les réglages, « Sons » permet de tout activer, ou de choisir : pipi, caca, pleurs et d'autres. Le son se joue quand tu enregistres, jamais pendant la nuit si tu laisses le silence activé.")),
         el("section", { className: "bloc" }, el("h2", {}, "Le rond de chaque enfant"),
@@ -1956,6 +2012,7 @@
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
         blocAmbiance(),
         blocSons(),
+        blocRappels(),
         blocMaj(),
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
           el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut noter et consulter l'historique.")),
@@ -2056,22 +2113,26 @@
     annoncer("Sauvegarde créée.");
   }
 
+  /* Remet un fichier à la personne. Renvoie faux si elle a annulé. */
+  async function donnerFichier(fichier) {
+    /* Sur téléphone, la feuille de partage permet de choisir où ranger le fichier. */
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+      try {
+        await navigator.share({ files: [fichier] });
+        return true;
+      } catch (e) { if (e.name === "AbortError") return false; }
+    }
+    const url = URL.createObjectURL(fichier);
+    const a = el("a", { href: url, download: fichier.name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+  }
   function exporter() {
     return essayer(async () => {
       const nom = "babytracker-" + pourChamp(new Date()).replace(/[T:]/g, "-") + ".json";
       const fichier = new File([JSON.stringify(doc, null, 2)], nom, { type: "application/json" });
-      /* Sur téléphone, la feuille de partage permet de choisir où ranger le fichier. */
-      if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({ files: [fichier] })) {
-        try {
-          await navigator.share({ files: [fichier] });
-          return await noterSauvegarde();
-        } catch (e) { if (e.name === "AbortError") return; }
-      }
-      const url = URL.createObjectURL(fichier);
-      const a = el("a", { href: url, download: nom });
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      await noterSauvegarde();
+      if (await donnerFichier(fichier)) await noterSauvegarde();
     });
   }
 
@@ -2194,6 +2255,8 @@
     }
     afficher();
     setInterval(() => { if ((vue === "accueil" || vue === "fiche") && !feuille.open && !document.hidden && Date.now() - derniereGlisse > 3000) afficher(); }, 30000);
+    verifierRappels();
+    setInterval(verifierRappels, 15000);
     addEventListener("resize", dessinerVue);
     I.surChangement((installee) => {
       if (!feuille.open) afficher();

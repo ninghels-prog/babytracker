@@ -17,14 +17,15 @@
     rires: [[620, 820, 0], [680, 900, 0.12], [740, 980, 0.24], [680, 880, 0.36]].map(([a, b, t]) => [a, b, t, 0.09, 0.55, "triangle"]),
     pleurs: [[620, 430, 0, 0.32, 0.5, "triangle"], [560, 370, 0.38, 0.4, 0.4, "triangle"]],
     soin: [[880, 880, 0, 0.28, 0.5, "sine"], [1319, 1319, 0.14, 0.42, 0.4, "sine"]],
-    autre: [[660, 660, 0, 0.22, 0.5, "sine"]]
+    autre: [[660, 660, 0, 0.22, 0.5, "sine"]],
+    rappel: [[784, 784, 0, 0.3, 0.6, "sine"], [988, 988, 0.22, 0.45, 0.55, "sine"]]
   };
   const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, médicament"], ["autre", "Autres humeurs"]];
   const FORCE = 0.22;
 
   let choix = {};
   try { choix = JSON.parse(localStorage.getItem(CLE)) || {}; } catch (e) { console.warn(e); }
-  choix = { mode: MODES.some(([m]) => m === choix.mode) ? choix.mode : "rien", types: Array.isArray(choix.types) ? choix.types.filter((t) => Object.hasOwn(NOTES, t)) : ["pipi", "caca", "pleurs"], silenceNuit: choix.silenceNuit !== false };
+  choix = { mode: MODES.some(([m]) => m === choix.mode) ? choix.mode : "rien", types: Array.isArray(choix.types) ? choix.types.filter((t) => Object.hasOwn(NOTES, t)) : ["pipi", "caca", "pleurs"], silenceNuit: choix.silenceNuit !== false, rappel: choix.rappel === true };
   function changer(nouveau) {
     choix = Object.assign({}, choix, nouveau);
     try { localStorage.setItem(CLE, JSON.stringify(choix)); return true; } catch (e) { console.warn(e); return false; }
@@ -63,7 +64,7 @@
     if (!ctx) ctx = new (racine.AudioContext || racine.webkitAudioContext)();
     if (ctx.state !== "running") ctx.resume().catch((e) => console.warn(e));
   }
-  document.addEventListener("click", () => { if (choix.mode !== "rien") reveiller(); }, true);
+  document.addEventListener("click", () => { if (choix.mode !== "rien" || choix.rappel) reveiller(); }, true);
 
   /* Deux sons au plus, l'un après l'autre : la saisie pour trois bébés ne fait pas un concert. */
   function jouer(cles) {
@@ -76,6 +77,7 @@
   racine.Sons = {
     MODES, NOMS, sonsDe, composer, duree, changer, possible, lire: () => choix,
     pour(evenements, laNuit) { if (choix.mode !== "rien" && !(laNuit && choix.silenceNuit)) jouer(actifs(evenements.flatMap(sonsDe))); },
+    rappeler(laNuit) { if (choix.rappel && !(laNuit && choix.silenceNuit)) jouer(["rappel"]); },
     ecouter(cle) { reveiller(); jouer([cle]); }
   };
 })(self);
