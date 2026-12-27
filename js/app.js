@@ -75,6 +75,7 @@
     minuterie = setTimeout(() => { annonce.hidden = true; }, annuler ? 10000 : 5000);
   }
 
+  let surDonnees = null; /* ce qu'une feuille ouverte doit redessiner quand les données changent */
   /* On écrit d'abord sur l'appareil, et l'écran ne change que si l'écriture a réussi. */
   async function appliquer(changements, nouvelleMeta) {
     try {
@@ -89,6 +90,7 @@
       if (i < 0) doc[collection].push(objet); else doc[collection][i] = objet;
     }
     afficher();
+    if (surDonnees) surDonnees();
   }
   async function essayer(action) {
     try { await action(); } catch (e) { annoncer(e.message); }
@@ -902,6 +904,7 @@
     /* Pour une humeur ou un moment important, on choisit d'abord quoi, puis quand. */
     const enTete = genre === "humeur" || genre === "etape";
     const contenu = el("div", { className: "pile" },
+      types && blocPrevusDuJour(enfants),
       !seul && el("div", { className: "pour-qui", role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), el("div", { className: "puces" }, blocs.map((b) => b.puce))),
       genre === "sommeil"
         ? el("div", { className: "pile" }, el("div", { className: "deux" }, champ("Endormi à", quand), champ("Réveillé à (vide = dort encore)", fin)), periode.noeud)
@@ -1094,7 +1097,7 @@
 
   /* Les dernières heures d'un enfant : une barre règle la durée, le résumé et la liste suivent sous le doigt. */
   let heuresFiche = 6, derniereGlisse = 0;
-  function blocHeures(evts) {
+  function blocHeures(enfant, evts) {
     const titre = el("h2", {}), corps = el("div", {});
     const curseur = el("input", { type: "range", className: "curseur", min: "1", max: "24", step: "1", "aria-label": "Heures à montrer", value: String(heuresFiche),
       oninput: () => { heuresFiche = Number(curseur.value); derniereGlisse = Date.now(); montrer(); } });
@@ -1105,6 +1108,7 @@
       let j = R.versIso(maintenant).slice(0, 10);
       return liste.flatMap((e) => { const d = jourDe(e), autre = d !== j; j = d; return [autre && el("p", { className: "autre-jour" }, d === hier ? "Hier" : jourLong(new Date(d + "T12:00"))), ligneCourte(e)]; });
     };
+    const historique = el("button", { type: "button", className: "bouton", "aria-label": "Historique de " + enfant.prenom, onclick: () => { mode = "liste"; aller("historique")(); horsVue = new Set(doc.enfants.filter((e) => e.id !== enfant.id).map((e) => e.id)); afficher(); } }, "Historique");
     const montrer = () => {
       const maintenant = new Date(), de = +maintenant - heuresFiche * 3600000;
       const passes = evts.filter((e) => Date.parse(e.debut) <= +maintenant).sort(plusRecent);
@@ -1118,10 +1122,50 @@
         : [el("p", { className: "doux" }, passes.length ? "Rien de noté pendant ce temps. La dernière saisie :" : "Rien de noté pour l'instant."), ...lignes(passes.slice(0, 1), maintenant)]).filter(Boolean));
     };
     montrer();
-    return el("section", { className: "bloc ramasse heures" }, titre, curseur, el("div", { className: "reperes", "aria-hidden": "true" }, ["1 h", "6", "12", "18", "24 h"].map((t) => el("span", {}, t))), corps);
+    return el("section", { className: "bloc ramasse heures" }, titre, curseur, el("div", { className: "reperes", "aria-hidden": "true" }, ["1 h", "6", "12", "18", "24 h"].map((t) => el("span", {}, t))), corps, historique);
   }
 
-  /* Fiche d'un enfant : les soins prévus, comptés par jour, puis les dernières heures. */
+  /* Un soin prévu et ce qui en est noté aujourd'hui. */
+  function etatPrevu({ soin, prevu, notes }) {
+    const complet = notes.length >= (prevu.fois || 1);
+    return { complet, detail: [soin.genre === "medicament" && prevu.dose !== null && texteDose(prevu), prevu.fois && prevu.fois + " fois par jour"].filter(Boolean).join(", "),
+      etat: !notes.length ? "Non noté aujourd'hui" : (prevu.fois > 1 ? (complet ? "✓ " : "") + "Noté " + notes.length + " fois sur " + prevu.fois + " : " : "✓ Noté à ") + notes.map((e) => heure(e.debut)).join(", ") };
+  }
+  /* En haut de la page Soin, pour tous les responsables : ce qui est prévu aujourd'hui, à noter d'un geste. */
+  function blocPrevusDuJour(enfants) {
+    const lignes = enfants.flatMap((enfant) => R.soinsPrevus(doc.soins, doc.evenements, enfant.id, new Date()).map((x) => {
+      const { complet, detail, etat } = etatPrevu(x), { soin, prevu } = x;
+      return el("div", { className: "prevu c-" + enfant.couleur }, enfants.length > 1 ? badge(enfant) : logo(soin.genre, 24),
+        el("div", { className: "prevu-nom" }, el("strong", {}, soin.nom + (enfants.length > 1 ? ", " + enfant.prenom : "")), detail && el("span", { className: "doux" }, detail), el("span", { className: complet ? "etat-choix" : "doux" }, etat)),
+        el("button", { type: "button", className: "bouton" + (complet ? "" : " principal"), "aria-label": "Noter : " + soin.nom + ", " + enfant.prenom, onclick: async () => { if (soin.genre !== "medicament") feuille.close(); await noterPrevu(enfant, soin, prevu); } }, "Noter"));
+    }));
+    return lignes.length > 0 && el("section", { className: "pile" }, el("h2", {}, "Prévus aujourd'hui"), lignes,
+      el("p", { className: "doux" }, "« Non noté » ne veut pas dire « non fait »."), el("h2", {}, "Autre chose"));
+  }
+  /* Dans les réglages de l'enfant : ce qui revient chaque jour. */
+  function reglagePrevus(enfant) {
+    const zone = el("section", { className: "pile" });
+    const montrer = () => zone.replaceChildren(el("h2", {}, "Soins prévus chaque jour"),
+      ...R.soinsPrevus(doc.soins, doc.evenements, enfant.id, new Date()).map((x) => el("div", { className: "prevu" }, logo(x.soin.genre, 24),
+        el("button", { type: "button", className: "prevu-nom", "aria-label": "Modifier ce qui est prévu : " + x.soin.nom, onclick: () => parDessus(() => ouvrirPrevu(enfant, x.soin, x.prevu), montrer) },
+          el("strong", {}, x.soin.nom), el("span", { className: "doux" }, etatPrevu(x).detail || "Chaque jour")))),
+      el("p", { className: "doux" }, "Ce qui revient chaque jour, par exemple un bandage ou un médicament. Pour le noter, touche « Soin »."),
+      bouton("Ajouter un soin prévu", () => parDessus(() => ouvrirPrevu(enfant), montrer)));
+    montrer();
+    surDonnees = () => { if (zone.isConnected) montrer(); };
+    return zone;
+  }
+  /* Ouvre une feuille par-dessus une autre, puis remet la première avec ce qui y était déjà tapé. */
+  function parDessus(ouvrirAutre, ensuite) {
+    const avant = feuille.firstElementChild, haut = feuille.scrollTop;
+    ouvrirAutre();
+    feuille.addEventListener("close", () => { feuille.replaceChildren(avant); feuille.showModal(); ensuite(); feuille.scrollTop = haut;
+      /* « Annuler » doit rester à portée : la feuille cache et bloque tout ce qui est derrière elle. */
+      feuille.append(annonce);
+      feuille.addEventListener("close", () => document.body.append(annonce), { once: true });
+    }, { once: true });
+  }
+
   /* La journée organisée : un moment par ligne, et un bouton par chose prévue, qui ouvre la saisie ou la correction. */
   function blocJournee(enfant, evts, maintenant) {
     const moments = R.journee(evts, enfant, maintenant), plages = R.plagesDe(enfant);
@@ -1139,29 +1183,13 @@
   function ecranFiche() {
     const enfant = enfantDe(fiche), maintenant = new Date();
     const evts = siens(enfant);
-    const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant);
     return [entete("Fiche", estAdmin() && el("button", { type: "button", className: "lien", "aria-label": "Réglages de " + enfant.prenom, onclick: () => enAdmin(() => ouvrirEnfant(enfantDe(enfant.id))) }, "Réglages"), lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
         el("div", { className: "qui c-" + enfant.couleur }, badge(enfant, true), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
-        el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Soins prévus chaque jour"),
-          !prevus.length && el("p", { className: "doux" }, "Rien de prévu." + (estAdmin() ? " Ajoute ici ce qui revient chaque jour, par exemple un bandage ou un médicament." : "")),
-          prevus.map((x) => {
-            const { soin, prevu, notes } = x;
-            const detail = [soin.genre === "medicament" && prevu.dose !== null && texteDose(prevu), prevu.fois && prevu.fois + " fois par jour"].filter(Boolean).join(", ");
-            const complet = notes.length >= (prevu.fois || 1);
-            const etat = !notes.length ? "Non noté aujourd'hui" : (prevu.fois > 1 ? (complet ? "✓ " : "") + "Noté " + notes.length + " fois sur " + prevu.fois + " : " : "✓ Noté à ") + notes.map((e) => heure(e.debut)).join(", ");
-            return el("div", { className: "prevu" }, logo(soin.genre, 24),
-              el("button", { type: "button", className: "prevu-nom", "aria-label": (estAdmin() ? "Modifier ce qui est prévu : " : "Soin prévu : ") + soin.nom, disabled: !estAdmin(), onclick: () => enAdmin(() => ouvrirPrevu(enfant, soin, prevu)) },
-                el("strong", {}, soin.nom), detail && el("span", { className: "doux" }, detail), el("span", { className: complet ? "etat-choix" : "doux" }, etat)),
-              el("button", { type: "button", className: "bouton" + (complet ? "" : " principal"), "aria-label": "Noter : " + soin.nom, onclick: () => noterPrevu(enfant, soin, prevu) }, "Noter"));
-          }),
-          estAdmin() && bouton("Ajouter un soin prévu", () => enAdmin(() => ouvrirPrevu(enfant))),
-          prevus.length > 0 && el("p", { className: "doux" }, "« Non noté » ne veut pas dire « non fait »." + (estAdmin() ? " Touche un nom pour modifier ce qui est prévu." : ""))),
         blocJournee(enfant, evts, maintenant),
         blocLait(enfant, evts),
-        blocHeures(evts),
-        blocGrandir(enfant, evts, maintenant),
-        lien("Historique de " + enfant.prenom, () => { mode = "liste"; aller("historique")(); horsVue = new Set(doc.enfants.filter((e) => e.id !== enfant.id).map((e) => e.id)); afficher(); }))];
+        blocHeures(enfant, evts),
+        blocGrandir(enfant, evts, maintenant))];
   }
 
   /* Marques de lait en poudre : les dates et les faits, sans rien en conclure. */
@@ -1302,6 +1330,42 @@
 
   /* Texte réservé aux lecteurs d'écran, là où l'écran montre un logo. */
   const lu = (t) => el("span", { className: "cache" }, t);
+  /* Appui long : on attend une demi-seconde, sans bouger. Un défilement ou un relâchement l'annule.
+     Quand il a réussi, le clic qui suit le relâchement est ignoré : la carte reste choisie. */
+  const APPUI_LONG = 500;
+  let appuiEnCours = false;
+  function attendreAppui(ev, action) {
+    if (!ev.isPrimary || ev.button) return;
+    const { clientX, clientY } = ev, carte = ev.currentTarget;
+    let reussi = false;
+    appuiEnCours = true;
+    carte.classList.add("appui");
+    const minuteur = setTimeout(() => {
+      reussi = true;
+      carte.classList.remove("appui");
+      if (navigator.vibrate) navigator.vibrate(15);
+      action();
+    }, APPUI_LONG);
+    const bouge = (e) => { if (!reussi && Math.hypot(e.clientX - clientX, e.clientY - clientY) > 10) finir(); };
+    const avaler = (e) => { e.preventDefault(); e.stopPropagation(); };
+    function finir(e) {
+      /* La fiche vient de s'ouvrir et de remonter en haut : le doigt, lui, est encore posé. */
+      if (reussi && e && e.type === "scroll") return;
+      clearTimeout(minuteur);
+      appuiEnCours = false;
+      carte.classList.remove("appui");
+      for (const n of ["pointerup", "pointercancel", "scroll"]) removeEventListener(n, finir, true);
+      removeEventListener("pointermove", bouge, true);
+      if (!reussi) return;
+      addEventListener("click", avaler, { capture: true, once: true });
+      setTimeout(() => removeEventListener("click", avaler, true), 80);
+    }
+    for (const n of ["pointerup", "pointercancel", "scroll"]) addEventListener(n, finir, true);
+    addEventListener("pointermove", bouge, true);
+  }
+  /* Le menu du téléphone (copier, partager) ne doit pas s'ouvrir pendant l'appui. */
+  addEventListener("contextmenu", (e) => { if (appuiEnCours) e.preventDefault(); });
+
   function carteEnfant(enfant, maintenant) {
     const r = R.resumeEnfant(doc.evenements, enfant.id, maintenant), evts = siens(enfant);
     const ilYA = (iso) => R.duree(+maintenant - Date.parse(iso));
@@ -1313,6 +1377,7 @@
       const b = document.getElementById("choix-" + enfant.id);
       if (b) b.focus({ preventScroll: true });
     };
+    const voirFiche = () => { fiche = enfant.id; aller("fiche")(); scrollTo(0, 0); };
     const identite = [badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom)),
       plusieurs && el("span", { className: "etat-choix" }, el("span", { className: "rond", "aria-hidden": "true" }, choisi ? "✓" : ""), el("span", { className: "cache" }, choisi ? "Sélectionné" : "Non sélectionné"))];
     const parties = r.repas ? R.repasEntier(doc.evenements, r.repas) : [];
@@ -1321,21 +1386,23 @@
     /* Chaque rang existe toujours, même vide, pour que les cartes restent alignées entre elles.
        Toute la carte réagit au doigt ; le bouton du haut sert aussi au clavier et aux lecteurs d'écran. */
     return el("article", { className: "enfant c-" + enfant.couleur + (plusieurs ? choisi ? " choisi" : " ecarte" : ""),
-      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes")) basculer(); } },
+      onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes, .remarques button")) basculer(); },
+      onpointerdown: (ev) => { if (choisi && !ev.target.closest(".gestes, .remarques button")) attendreAppui(ev, voirFiche); } },
       plusieurs ? el("button", { type: "button", className: "qui", id: "choix-" + enfant.id, "aria-pressed": String(choisi) }, identite) : el("div", { className: "qui" }, identite),
       el("div", { className: "repas" }, el("p", {}, logo(r.repas && r.repas.type === "allaitement" ? "tetee" : "biberon", 20), lu(r.repas ? "Dernier repas il y a" : "Dernier repas"), el("strong", { className: "grand" }, r.repas ? ilYA(r.repas.debut) : "–")),
         r.repas && el("p", { className: "doux" + (parties.some(aLireEnEntier) ? " entier" : "") }, texteDernier(parties))),
       el("div", { className: "resume" }, el("p", {}, el("span", { className: "doux" }, "24 h"), lu(" : bu"), " ", el("strong", {}, texteTotal(r.total24h))),
         (r.sommeilEnCours || r.sommeil) && el("p", {}, logo("sommeil", 14), " ", el("span", { className: "doux" }, r.sommeilEnCours ? "dort" : "éveil"), lu(" depuis"), " ", el("strong", {}, ilYA(r.sommeilEnCours ? r.sommeilEnCours.debut : r.sommeil.fin)))),
-      r.humeurEnCours && el("div", { className: "resume" }, el("p", {}, logo(r.humeurEnCours.details.humeur, 14), " ", el("span", { className: "doux" }, LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase()), lu(" depuis"), " ", el("strong", {}, ilYA(r.humeurEnCours.debut)))),
       el("div", { className: "resume" },
+        r.humeurEnCours && el("p", {}, logo(r.humeurEnCours.details.humeur, 14), " ", el("span", { className: "doux" }, LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase()), lu(" depuis"), " ", el("strong", {}, ilYA(r.humeurEnCours.debut))),
         recent(r.temperature) && el("p", {}, logo("temperature", 14), " ", el("strong", {}, degres(r.temperature.details.valeur)), " ", lu("il y a "), el("span", { className: "doux" }, ilYA(r.temperature.debut))),
         recent(r.medicament) && el("p", {}, logo("medicament", 14), " ", el("strong", {}, r.medicament.details.nom + ", " + texteDose(r.medicament.details)), " ", el("span", { className: "doux" }, "il y a " + ilYA(r.medicament.debut)))),
       frise(enfant, evts, maintenant),
       /* Sous la frise, ce qui vient ensuite : les habitudes en attente. */
-      el("div", { className: "remarques" }, R.attentes(evts, enfant, maintenant).map((h) => el("p", { className: "remarque" }, logo(LOGOS_GENRE[h.prevoir][0], 16), el("span", {}, nomHabitude(h))))),
+      el("div", { className: "remarques" }, R.attentes(evts, enfant, maintenant).map((h) => el("button", { type: "button", className: "bouton", "aria-label": "Noter : " + nomHabitude(h) + ", " + enfant.prenom, onclick: () => ouvrirSaisie(h.prevoir, null, false, null, enfant) }, logo(LOGOS_GENRE[h.prevoir][0], 16), el("span", {}, nomHabitude(h))))),
       el("div", { className: "gestes" },
-        el("button", { type: "button", className: "bouton", "aria-label": "Voir la fiche : " + enfant.prenom + (prevus.length ? ", soins notés : " + faits + "/" + prevus.length : ""), onclick: () => { fiche = enfant.id; aller("fiche")(); } }, "Voir la fiche", prevus.length > 0 && el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
+        el("button", { type: "button", className: "bouton", "aria-label": "Voir la fiche : " + enfant.prenom, onclick: voirFiche }, "Voir la fiche"),
+        prevus.length > 0 && el("button", { type: "button", className: "bouton", "aria-label": "Soins prévus : " + enfant.prenom + ", " + faits + " sur " + prevus.length, onclick: () => ouvrirSaisie("soin", null, false, null, enfant) }, "Soins ", el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
         r.repas && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
         r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours)),
         r.humeurEnCours && bouton("Fin : " + LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase(), () => finirHumeur(r.humeurEnCours))));
@@ -1733,7 +1800,7 @@
     for (const n of [prenom, naissance, couleur.noeud]) n.addEventListener("change", photo.montrer);
     ouvrir(enfant ? "Réglages de " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
       champ("Prénom", prenom), photo.noeud, couleur.noeud, allaite.noeud,
-      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud, ajouterPot, zonePropre,
+      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud, ajouterPot, zonePropre, enfant && reglagePrevus(enfant),
       champ("Date de naissance (facultatif)", naissance),
       champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
       enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
@@ -2150,8 +2217,9 @@
           explique(el("strong", {}, "18h"), "Les dernières heures", "Le temps descend : le plus ancien est en haut, maintenant est en bas."),
           explique(el("span", { className: "marque" }, logo("pipi", 22), el("sup", {}, "2")), "Petit chiffre", "La même chose a été notée plusieurs fois à peu près au même moment, ici deux fois."),
           explique(el("strong", {}, "+2"), "Plus un nombre", "La place manque : il y a encore deux logos à cet endroit. « Voir la fiche » montre tout."),
-          explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus."),
-          explique(el("span", { className: "remarque" }, logo("biberon", 16)), "Phrase colorée", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo » ou « Dodo l'après-midi ». C'est un rappel choisi dans les réglages, pas un conseil.")),
+          explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus. Touche le bouton pour les noter. Tu choisis ce qui est prévu dans les réglages de l'enfant."),
+          explique(el("strong", {}, "…"), "Appui long", "Garde le doigt une demi-seconde sur la carte d'un enfant choisi : sa fiche s'ouvre, comme avec « Voir la fiche »."),
+          explique(logo("biberon", 24), "Bouton d'habitude", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo » ou « Dodo l'après-midi ». Touche-le pour le noter. C'est un rappel choisi dans les réglages, pas un conseil.")),
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
           el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter."),
@@ -2231,7 +2299,7 @@
     for (const e of actifs()) for (const h of habitudesDe(e)) if (!liste.some((x) => R.memeHabitude(x, h))) liste.push(h);
     const proposees = [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => !liste.some((h) => R.memeHabitude(h, p)));
     return actifs().length > 0 && el("section", { className: "bloc" }, el("h2", {}, "Vos habitudes"),
-      el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. La remarque s'efface dès que c'est noté, ou après 3 heures. Avec un moment, elle reste affichée pendant ce moment, et la fiche de l'enfant montre sa journée. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
+      el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. Un bouton apparaît alors sur sa carte, pour noter d'un geste. Il s'efface dès que c'est noté, ou après 3 heures. Avec un moment, il reste affiché pendant ce moment, et la fiche de l'enfant montre sa journée. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
       liste.map((h) => el("button", { type: "button", className: "lien", onclick: () => ouvrirHabitude(h) }, nomHabitude(h) + " (" + actifs().filter((e) => habitudesDe(e).some((x) => R.memeHabitude(x, h))).map((e) => e.prenom).join(", ") + ")")),
       proposees.map((p) => bouton("Activer : " + nomHabitude(p).toLowerCase(), () => essayer(() => changerHabitude(null, p, actifs().map((e) => e.id))))),
       bouton("Ajouter une habitude", () => ouvrirHabitude()),

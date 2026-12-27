@@ -113,7 +113,7 @@ button.qui:not(.lien) { border: 0; background: none; padding: 0; text-align: lef
 .enfant.ecarte { border-style: dashed; border-top-style: solid; cursor: pointer; }
 .ecarte { background: none; } .ecarte .repas, .ecarte .resume, .ecarte .frise, .ecarte .remarques { opacity: .7; } .enfant.ecarte { border-top-color: var(--trait); }
 .rond { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--doux); font-size: .9rem; line-height: 1; } .choisi .rond { background: var(--accent); border-color: var(--accent); color: var(--sur-accent); }
-.enfant, .enfant .qui { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.enfant, .enfant .qui { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .pour-qui { position: sticky; top: 0; z-index: 2; margin: 0 -16px; padding: 6px 16px 10px; background: var(--fond); border-bottom: 1px solid var(--trait); }
 .puces { display: flex; flex-wrap: wrap; gap: 8px; }
 .puce { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-height: 48px; padding: 6px 12px 6px 10px; border-radius: 18px; border: 1px solid var(--trait); background: var(--carte); cursor: pointer; }
@@ -365,18 +365,18 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .frise .dodo { display: flex; }
 .frise .heure { left: 0; right: 0; border-top: 1px solid var(--trait); } .frise .heure span { position: absolute; right: 1px; top: 0; transform: translateY(-50%); background: var(--carte); font-size: .66rem; line-height: 1; color: var(--doux); }
 .frise .vide { left: 8px; right: 4px; top: 30%; font-size: .78rem; color: var(--doux); }
-.remarque { display: flex; align-items: center; gap: 5px; margin: 0 0 4px; padding: 4px 6px; border-radius: 10px; background: color-mix(in srgb, var(--c) 12%, transparent); font-size: .8rem; font-weight: 600; line-height: 1.2; } .remarque .logo { flex: none; }
-.enfant .gestes { gap: 6px; } .enfant .gestes .bouton { min-height: 44px; padding: 4px; font-size: .88rem; }
+.remarques { display: grid; gap: 6px; align-content: start; }
+.enfant .gestes { gap: 6px; } .enfant .gestes .bouton, .remarques .bouton { min-height: 44px; padding: 4px; font-size: .88rem; } .remarques .bouton { display: flex; align-items: center; justify-content: center; gap: 5px; line-height: 1.15; } .remarques .logo { flex: none; }
 .types-repas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .types-repas .puce-logo { min-height: 72px; font-size: 1rem; }
 @media (max-width: 359px) { .actions { padding-left: 8px; padding-right: 8px; } .entete { flex-wrap: nowrap; } .entete h1 { font-size: 1.15rem; } .entete .lien { padding-inline: 5px; font-size: .9rem; } }
 .repas .grand { white-space: nowrap; } .enfant { grid-template-columns: minmax(0, 1fr); } .resume p { overflow: hidden; text-overflow: ellipsis; }
 .compte { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; font-size: .8rem; }
-.n3 .repas .grand { font-size: 1.08rem; } .n3 .repas .doux { -webkit-line-clamp: 1; } .n3 .remarque .logo { display: none; } .n3 .remarque { font-size: .76rem; }
+.n3 .repas .grand { font-size: 1.08rem; } .n3 .repas .doux { -webkit-line-clamp: 1; } .n3 .remarques .bouton { font-size: .8rem; }
 @media (max-width: 359px) { .n3 .badge, .n3 .resume .logo { display: none; } .n3 .repas .grand { font-size: 1rem; } .n3 .repas > p:first-child { gap: 3px; } .saisie { font-size: .68rem; letter-spacing: -.04em; } .actions .rang { gap: 3px; } }
 .ligne-courte.entier { padding-block: 6px; } .ligne-courte.entier > span { white-space: normal; } .enfant .repas .doux.entier { display: block; }
 .explique { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0; } .explique + .explique { border-top: 1px solid var(--trait); }
 .explique .dessin { display: flex; align-items: center; justify-content: center; gap: 2px; } .explique p > * { display: block; }
-.explique .dodo, .explique .marque { position: static; } .explique .dodo { width: 14px; height: 40px; display: flex; justify-content: center; padding-top: 3px; border-radius: 4px; background: color-mix(in srgb, var(--violet) 32%, transparent); } .explique .remarque { --c: var(--accent); }
+.explique .dodo, .explique .marque { position: static; } .explique .dodo { width: 14px; height: 40px; display: flex; justify-content: center; padding-top: 3px; border-radius: 4px; background: color-mix(in srgb, var(--violet) 32%, transparent); }
 .explique .trait-maintenant { width: 44px; border-top: 2px solid var(--alerte); } .sur-bouton .logo { vertical-align: -4px; margin-right: 4px; }
 .lien.aide span { display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid currentColor; border-radius: 50%; line-height: 1; } .entete .lien.aide { flex: none; width: 44px; display: grid; place-items: center; padding: 0; }
 .navigation .filtre .logo { flex: none; } .navigation .partiel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } .a-droite { justify-content: flex-end; }
@@ -409,3 +409,4 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .ligne-courte.dates { grid-template-columns: 7rem minmax(0, 1fr); } .ligne-courte.dates > span { white-space: normal; }
 .rang-boutons.egaux .bouton { flex: 1 1 128px; padding-inline: 6px; }
 .logo.l-pot { fill: var(--vert); } .logo.l-pot .trace { stroke: var(--vert); }
+.enfant { transition: transform .15s; } .enfant.appui { transform: scale(.97); transition: transform .5s; } @media (prefers-reduced-motion: reduce) { .enfant, .enfant.appui { transform: none; transition: none; } }
