@@ -3,7 +3,7 @@
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.33.0";
+  const VERSION = "0.34.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;

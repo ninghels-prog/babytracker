@@ -12,7 +12,7 @@
   const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot"];
   /* Absent : couches. « jour » : propre le jour, couche la nuit. « propre » : plus de suivi des pipis et des cacas, sans rien effacer. */
   const PROPRETES = ["pot", "jour", "propre"];
-  const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "ecran", "autre"];
+  const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "bain", "ecran", "autre"];
   /* Mesures gardées en nombres entiers : grammes et millimètres. [plus petite valeur, plus grande, message] */
   const MESURES = {
     poids: [300, 150000, "Écris le poids en kilos, par exemple 4,25."],

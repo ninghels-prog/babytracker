@@ -190,7 +190,7 @@ test("bilan du jour : couches, repas et rots", () => {
   const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
     a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
   assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, pot: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
-    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
+    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, bain: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
   assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
 });
 

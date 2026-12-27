@@ -351,6 +351,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .logo.l-jeu, .logo.l-histoire { fill: var(--rose); } .logo.l-jeu .trace, .logo.l-histoire .trace { stroke: var(--rose); }
 .logo.l-decouverte, .logo.l-livre { fill: var(--ocre); } .logo.l-decouverte .trace, .logo.l-livre .trace { stroke: var(--ocre); }
 .logo.l-promenade { fill: var(--vert); } .logo.l-promenade .trace { stroke: var(--vert); }
+.logo.l-bain { fill: var(--bleu); } .logo.l-bain .trace { stroke: var(--bleu); }
 .logo.l-ecran { fill: var(--alerte); } .logo.l-ecran .trace { stroke: var(--alerte); }
 .prise.avis { display: grid; gap: 8px; font-weight: 400; } .avis strong { color: var(--alerte); } .avis a { color: var(--accent); }
 .rang-boutons { display: flex; flex-wrap: wrap; gap: 8px; } .rang-boutons .bouton { flex: 1 1 auto; }
@@ -526,7 +527,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot"];
   /* Absent : couches. « jour » : propre le jour, couche la nuit. « propre » : plus de suivi des pipis et des cacas, sans rien effacer. */
   const PROPRETES = ["pot", "jour", "propre"];
-  const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "ecran", "autre"];
+  const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "bain", "ecran", "autre"];
   /* Mesures gardées en nombres entiers : grammes et millimètres. [plus petite valeur, plus grande, message] */
   const MESURES = {
     poids: [300, 150000, "Écris le poids en kilos, par exemple 4,25."],
@@ -1180,7 +1181,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.33.0";
+  const VERSION = "0.34.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -1366,8 +1367,183 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 })(self);
 </script>
 <script>
+/* Des bruits reconnaissables, calculés par l'appareil : aucun enregistrement, aucun fichier, aucun réseau.
+   Chaque son est une liste de valeurs entre -1 et 1. Les nombres ont été réglés à l'essai. */
+(function (racine) {
+  "use strict";
+  const F = 22050, TOUR = 2 * Math.PI;
+
+  /* Un hasard qui se répète : le même son à chaque fois, donc testable. */
+  function hasard(graine) {
+    let a = graine;
+    return () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  /* Valeur à l'instant t d'une ligne brisée [[temps, valeur], …]. */
+  function ligne(points, t) {
+    if (t <= points[0][0]) return points[0][1];
+    for (let i = 1; i < points.length; i++) if (t < points[i][0]) { const [a, x] = points[i - 1], [b, y] = points[i]; return x + (y - x) * (t - a) / (b - a); }
+    return points[points.length - 1][1];
+  }
+  const vide = (s) => new Float32Array(Math.round(s * F));
+  /* Résonateur à deux pôles, comme une bouche ou un tuyau. La fréquence peut changer en route. */
+  function resonner(entree, freq, largeur) {
+    const s = new Float32Array(entree.length), fixe = typeof freq === "number";
+    let y1 = 0, y2 = 0, b = 0, c = 0, a = 0;
+    for (let i = 0; i < s.length; i++) {
+      if (i % 32 === 0 && (!fixe || !i)) {
+        const f = fixe ? freq : ligne(freq, i / F), r = Math.exp(-Math.PI * largeur / F);
+        c = -r * r; b = 2 * r * Math.cos(TOUR * f / F); a = 1 - b - c;
+      }
+      const y = a * entree[i] + b * y1 + c * y2;
+      y2 = y1; y1 = y; s[i] = y;
+    }
+    return s;
+  }
+  /* Passe-bande simple, pour le souffle et l'eau. */
+  function bande(entree, f, q) {
+    const s = new Float32Array(entree.length), w = TOUR * f / F, al = Math.sin(w) / (2 * q), n = 1 + al;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < s.length; i++) { const x = entree[i], y = (al * x - al * x2 + 2 * Math.cos(w) * y1 - (1 - al) * y2) / n; x2 = x1; x1 = x; y2 = y1; y1 = y; s[i] = y; }
+    return s;
+  }
+  const souffle = (s, h) => { const n = vide(s); for (let i = 0; i < n.length; i++) n[i] = h() * 2 - 1; return n; };
+  function meler(...couches) {
+    const s = new Float32Array(Math.max(...couches.map(([x]) => x.length)));
+    for (const [x, g] of couches) for (let i = 0; i < x.length; i++) s[i] += x[i] * (typeof g === "number" ? g : ligne(g, i / F));
+    return s;
+  }
+  function placer(sortie, son, quand, force) { const d = Math.round(quand * F); for (let i = 0; i < son.length && d + i < sortie.length; i++) sortie[d + i] += son[i] * force; }
+  /* Une force entendue proche pour tous, jamais plus de 0,6, et des bords doux pour éviter un claquement. */
+  function finir(x) {
+    let max = 0, carres = 0, n = 0;
+    for (const v of x) max = Math.max(max, Math.abs(v));
+    for (const v of x) if (Math.abs(v) > max * 0.02) { carres += v * v; n++; }
+    const gain = Math.min(0.6 / (max || 1), 0.12 / (Math.sqrt(carres / (n || 1)) || 1)), bord = Math.round(0.008 * F);
+    return x.map((v, i) => v * gain * Math.min(1, i / bord, (x.length - 1 - i) / (bord * 3)));
+  }
+  /* Des bulles : chacune est une petite note qui monte et s'éteint. C'est ce qui fait entendre de l'eau. */
+  function bulles(s, h, { nombre, de, a, tenue, env }) {
+    const x = vide(s);
+    for (let k = 0; k < nombre * s; k++) {
+      const t0 = h() * s, f = de * Math.pow(a / de, h()), tau = tenue * (0.5 + h()), force = (0.2 + h() * h()) * ligne(env, t0), d = Math.round(t0 * F), n = Math.min(x.length - d, Math.round(tau * 5 * F));
+      const pas = TOUR * f / F, monte = 0.12 / (tau * F), baisse = Math.exp(-1 / (tau * F));
+      let phase = 0, reste = force;
+      for (let i = 0; i < n; i++) { phase += pas * (1 + monte * i); x[d + i] += Math.sin(phase) * reste; reste *= baisse; }
+    }
+    return x;
+  }
+  /* Une voix : des impulsions, comme les cordes vocales, dans une bouche qui bouge (formants). */
+  function voix(s, h, { ton, formants, force, souffle: air = 0.02, tremble = 0.01, eclat = 0.16, vibre = 5.5, large = 0.012 }) {
+    const g = vide(s);
+    let phase = 0, derive = 0;
+    for (let i = 0; i < g.length; i++) {
+      const t = i / F;
+      derive = derive * 0.999 + (h() - 0.5) * tremble * 0.12;
+      phase += ligne(ton, t) * (1 + derive + large * Math.sin(TOUR * vibre * t)) / F;
+      if (phase >= 1) phase -= 1;
+      const o = phase < 0.4 ? 0.5 * (1 - Math.cos(Math.PI * phase / 0.4)) : phase < 0.4 + eclat ? Math.cos(Math.PI / 2 * (phase - 0.4) / eclat) : 0;
+      g[i] = o + (h() - 0.5) * air;
+    }
+    const d = g.map((v, i) => i ? v - g[i - 1] : 0);
+    const f = formants.map(([freq, largeur, gain]) => [resonner(d, freq, largeur), gain]);
+    return meler([meler(...f), force]);
+  }
+
+  function eau(graine, s, env, p) {
+    const h = hasard(graine), b = souffle(s, h), vague = vide(s);
+    /* Le jet n'est jamais régulier : sa force change plusieurs fois par seconde. */
+    let v = 1, but = 1;
+    for (let i = 0; i < vague.length; i++) { if (i % Math.round(F / p.vf) === 0) but = 1 - p.va * h(); v += (but - v) * 0.002; vague[i] = v; }
+    const x = meler([bulles(s, h, { nombre: p.n, de: p.de, a: p.a, tenue: p.tenue, env: [[0, 1]] }), 0.6], [bande(b, p.f1, p.q1), p.g1 * 3], [bande(b, p.f2, 0.6), p.g2 * 3]);
+    return x.map((y, i) => y * vague[i] * ligne(env, i / F));
+  }
+
+  const SONS = {
+    caca() {
+      const h = hasard(7), s = 0.85, x = vide(s);
+      let t = 0.01;
+      while (t < s - 0.05) {
+        const f = ligne([[0, 105], [0.12, 135], [0.45, 88], [0.62, 72], [0.85, 48]], t) * (0.86 + 0.28 * h()), force = ligne([[0, 0.5], [0.06, 1], [0.5, 0.85], [0.85, 0.35]], t) * (0.65 + 0.35 * h());
+        const n = Math.round(F / f * 0.8), d = Math.round(t * F);
+        for (let i = 0; i < n && d + i < x.length; i++) x[d + i] += force * Math.exp(-i / (n * 0.22)) * (0.75 + 0.5 * (h() - 0.5)) * (i < 3 ? i / 3 : 1);
+        t += 1 / f;
+      }
+      const m = x.map((v, i) => i ? v - 0.97 * x[i - 1] : 0);
+      return meler([resonner(m, 230, 90), 1], [resonner(m, 520, 140), 0.8], [resonner(m, 1050, 260), 0.45], [resonner(m, 2100, 500), 0.2]);
+    },
+    pipi() {
+      const n = 734, de = 375, a = 5650, tenue = 0.012, f1 = 2220, q1 = 0.785, g1 = 0.201, f2 = 6710, g2 = 0.122, va = 0.8, vf = 25.2;
+      return eau(11, 1.5, [[0, 0], [0.06, 1], [0.95, 0.85], [1.15, 0.2], [1.5, 0]], { n, de, a, tenue, f1, q1, g1, f2, g2, va, vf });
+    },
+    bain() {
+      const n = 1300, de = 304, a = 3410, tenue = 0.0268, f1 = 899, q1 = 1, g1 = 0.05, f2 = 5360, g2 = 0.554, va = 0.27, vf = 25.7;
+      return eau(5, 1.9, [[0, 0], [0.2, 1], [1.5, 1], [1.9, 0]], { n, de, a, tenue, f1, q1, g1, f2, g2, va, vf });
+    },
+    repas() {
+      /* « Miam, miam ! » : bouche fermée (m), glissé (i), bouche ouverte (a), bouche fermée (m). */
+      const t = 185, a1 = 992, a2 = 1950, a3 = 3300, g2 = 1.28, g3 = 0.45, i2 = 2700, m2 = 1050, fm = 0.6, ec = 0.118, dm = 0.09, dg = 0.104, da = 0.2, air = 0.08, h = hasard(3);
+      const b = dm + dg, c = b + da, e = c + 0.05, s = e + 0.13, x = vide(s * 2 + 0.06);
+      const miam = (haut) => voix(s, h, { ton: [[0, t * 0.9 * haut], [b, t * 1.25 * haut], [s, t * 0.85 * haut]], eclat: ec, souffle: air,
+        formants: [[[[0, 260], [dm, 270], [dm + 0.02, 310], [b, a1], [c, a1 * 0.95], [e, 280], [s, 260]], 80, 1], [[[0, m2], [dm, m2 * 1.2], [dm + 0.025, i2], [b, a2], [c, a2 * 0.9], [e, m2], [s, m2]], 120, g2], [[[0, 2400], [dm + 0.02, 3300], [b, a3], [c, a3], [e, 2400]], 200, g3]],
+        force: [[0, 0], [0.03, fm], [dm, fm], [dm + 0.03, 0.75], [b, 1], [c, 0.9], [e, fm], [s - 0.04, fm * 0.6], [s, 0]] });
+      placer(x, miam(1), 0, 0.9); placer(x, miam(1.12), s + 0.05, 1);
+      return x;
+    },
+    rot() {
+      const t0 = 100, t1 = 106, t2 = 65.5, tr = 0.72, air = 0.348, a1 = 387, a2 = 1500, a3 = 2780, g2 = 0.462, g3 = 0.11, s = 0.45, ec = 0.04, h = hasard(9);
+      return voix(s, h, { ton: [[0, t0], [s * 0.25, t1], [s, t2]], tremble: tr, souffle: air, eclat: ec, formants: [[[[0, a1 * 0.7], [s * 0.25, a1], [s, a1 * 0.65]], 110, 1], [[[0, a2 * 0.85], [s * 0.25, a2], [s, a2 * 0.75]], 150, g2], [a3, 300, g3]], force: [[0, 0], [0.03, 1], [s * 0.6, 0.8], [s, 0]] });
+    },
+    pleurs() {
+      const t = 402, a1 = 1220, a2 = 2550, a3 = 4470, g2 = 0.631, g3 = 0.383, tr = 0.197, air = 0.204, ec = 0.048, vi = 7.76, la = 0.0475, d1 = 0.758, d2 = 0.816, h = hasard(13), x = vide(d1 + d2 + 0.12);
+      const ouin = (d, haut) => voix(d, h, { ton: [[0, t * 0.75 * haut], [0.12, t * 1.08 * haut], [d * 0.6, t * haut], [d, t * 0.7 * haut]], tremble: tr, souffle: air, eclat: ec, vibre: vi, large: la,
+        formants: [[[[0, a1 * 0.45], [0.12, a1], [d, a1 * 0.8]], 120, 1], [[[0, a2 * 0.65], [0.12, a2], [d, a2 * 0.9]], 160, g2], [a3, 260, g3]], force: [[0, 0], [0.06, 0.8], [0.2, 1], [d * 0.7, 0.8], [d, 0]] });
+      placer(x, ouin(d1, 1), 0, 0.9); placer(x, ouin(d2, 1.05), d1 + 0.1, 1);
+      return x;
+    },
+    rires() {
+      const t = 375, a1 = 1210, a2 = 1740, a3 = 3950, g2 = 1.85, g3 = 1.93, tr = 0.113, air = 0.216, ec = 0.0667, pas = 0.194, lon = 0.14, so = 0.293, h = hasard(17), creux = Math.max(0.02, pas - lon), x = vide(pas * 6 + 0.1);
+      [1, 1.12, 1.18, 1.1, 1, 0.92].forEach((haut, i) => {
+        const q = voix(lon, h, { ton: [[0, t * 0.9 * haut], [lon * 0.35, t * 1.1 * haut], [lon, t * 0.8 * haut]], tremble: tr, souffle: air, eclat: ec, formants: [[[[0, a1 * 0.7], [lon * 0.4, a1], [lon, a1 * 0.8]], 130, 1], [a2, 170, g2], [a3, 280, g3]], force: [[0, 0], [lon * 0.15, 0.6], [lon * 0.45, 1], [lon, 0]] });
+        placer(x, q, i * pas, 1 - i * 0.1);
+        placer(x, meler([bande(souffle(creux, h), a2, 0.7), [[0, 0], [creux / 2, 1], [creux, 0]]]), i * pas + lon, so);
+      });
+      return x;
+    },
+    loisir() {
+      /* Un hochet qu'on secoue. */
+      const f = 3610, q = 3.08, f2 = 6680, coups = 5.56, pas = 0.161, tau = 0.0351, grains = 29.8, corps = 0.248, h = hasard(23), n = Math.round(coups), x = vide(n * pas + 0.15);
+      for (let c = 0; c < n; c++) for (let k = 0; k < grains; k++) {
+        const g = souffle(tau * 5, h).map((v, i) => v * Math.exp(-i / (tau * 0.3 * F)));
+        placer(x, g, c * pas + h() * h() * 0.06, (c % 2 ? 0.6 : 1) * (0.3 + 0.7 * h()));
+      }
+      return meler([bande(x, f, q), 1], [bande(x, f2, q), 0.7], [bande(x, 1400, 4), corps]);
+    },
+    couche() {
+      /* Le scratch de la couche, puis un froissement. */
+      const f = 4620, q = 1.5, dens = 346, tau = 0.0008, dens2 = 67.5, tau2 = 0.0123, grave = 0.238, h = hasard(29), s = 1, x = vide(s);
+      const grain = (t, tau, force) => placer(x, souffle(tau * 5, h).map((v, i) => v * Math.exp(-i / (tau * F))), t, force);
+      for (const [a, b] of [[0, 0.22], [0.32, 0.54]]) for (let t = a; t < b; t += -Math.log(1 - h()) / dens) grain(t, tau, 0.4 + 0.6 * h());
+      for (let t = 0.6; t < 0.92; t += -Math.log(1 - h()) / dens2) grain(t, tau2, 0.15 + 0.35 * h());
+      return meler([bande(x, f, q), 1], [bande(x, 900, 0.7), grave]);
+    },
+    sommeil() {
+      /* Boîte à musique : le début de la berceuse de Brahms (1868, domaine public). */
+      const x = vide(2.6);
+      for (const [t, f] of [[0, 880], [0.3, 880], [0.6, 1047], [1.2, 880], [1.5, 880], [1.8, 1047]]) {
+        const n = vide(1.1);
+        for (let i = 0; i < n.length; i++) { const u = i / F; n[i] = (Math.sin(TOUR * f * u) * Math.exp(-u / 0.32) + 0.35 * Math.sin(TOUR * f * 2.76 * u) * Math.exp(-u / 0.09) + 0.2 * Math.sin(TOUR * f * 5.4 * u) * Math.exp(-u / 0.03)); }
+        placer(x, n, t, 1);
+      }
+      return x;
+    }
+  };
+  const Bruits = { FREQUENCE: F, NOMS: Object.keys(SONS), fabriquer: (nom) => finir(SONS[nom]()) };
+  if (typeof module === "object" && module.exports) module.exports = Bruits; else racine.Bruits = Bruits;
+})(typeof self === "object" ? self : globalThis);
+</script>
+<script>
 /* De petits sons quand une saisie est enregistrée. Coupés au départ.
-   Ils sont fabriqués par l'appareil, note par note : aucun fichier, aucun réseau, aucun droit d'auteur.
+   Les bruits (prout, eau, voix) viennent de bruits.js, et quelques notes simples sont ici : aucun fichier, aucun réseau.
    Le choix est gardé sur l'appareil, à part des données : chaque téléphone a le sien. */
 (function (racine) {
   "use strict";
@@ -1375,26 +1551,17 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const MODES = [["rien", "Aucun"], ["tout", "Tous"], ["choix", "Je choisis"]];
   /* [fréquence de départ, fréquence d'arrivée, début, durée, force, forme] ; temps en secondes. */
   const NOTES = {
-    pipi: [0, 0.11, 0.22, 0.31].map((t, i) => [1500 - i * 130, 850 - i * 60, t, 0.09, 0.5, "sine"]),
-    caca: [[230, 75, 0, 0.26, 1, "sine"], [150, 260, 0.27, 0.09, 0.6, "sine"]],
-    couche: [[520, 620, 0, 0.08, 0.5, "triangle"], [780, 880, 0.1, 0.12, 0.5, "triangle"]],
-    repas: [[330, 210, 0, 0.12, 0.8, "sine"], [350, 220, 0.18, 0.12, 0.8, "sine"], [390, 240, 0.36, 0.14, 0.8, "sine"]],
-    rot: [[125, 85, 0, 0.3, 0.7, "triangle"]],
-    sommeil: [[659, 659, 0, 0.32, 0.6, "sine"], [523, 523, 0.26, 0.32, 0.55, "sine"], [392, 392, 0.52, 0.5, 0.5, "sine"]],
-    loisir: [523, 659, 784, 1047].map((f, i) => [f, f, i * 0.09, 0.16, 0.5, "triangle"]),
-    rires: [[620, 820, 0], [680, 900, 0.12], [740, 980, 0.24], [680, 880, 0.36]].map(([a, b, t]) => [a, b, t, 0.09, 0.55, "triangle"]),
-    pleurs: [[620, 430, 0, 0.32, 0.5, "triangle"], [560, 370, 0.38, 0.4, 0.4, "triangle"]],
     soin: [[880, 880, 0, 0.28, 0.5, "sine"], [1319, 1319, 0.14, 0.42, 0.4, "sine"]],
     etape: [[523, 523, 0, 0.12, 0.5, "triangle"], [523, 523, 0.14, 0.1, 0.5, "triangle"], [784, 784, 0.26, 0.4, 0.55, "triangle"]],
     autre: [[660, 660, 0, 0.22, 0.5, "sine"]],
     rappel: [[784, 784, 0, 0.3, 0.6, "sine"], [988, 988, 0.22, 0.45, 0.55, "sine"]]
   };
-  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Le reste"]];
-  const FORCE = 0.22;
+  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["bain", "Bain"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Le reste"]];
+  const FORCE = 0.35, estBruit = (cle) => Bruits.NOMS.includes(cle), connu = (cle) => estBruit(cle) || Object.hasOwn(NOTES, cle);
 
   let choix = {};
   try { choix = JSON.parse(localStorage.getItem(CLE)) || {}; } catch (e) { console.warn(e); }
-  choix = { mode: MODES.some(([m]) => m === choix.mode) ? choix.mode : "rien", types: Array.isArray(choix.types) ? choix.types.filter((t) => Object.hasOwn(NOTES, t)) : ["pipi", "caca", "pleurs"], silenceNuit: choix.silenceNuit !== false, rappel: choix.rappel === true };
+  choix = { mode: MODES.some(([m]) => m === choix.mode) ? choix.mode : "rien", types: Array.isArray(choix.types) ? choix.types.filter(connu) : ["pipi", "caca", "pleurs"], silenceNuit: choix.silenceNuit !== false, rappel: choix.rappel === true };
   function changer(nouveau) {
     choix = Object.assign({}, choix, nouveau);
     try { localStorage.setItem(CLE, JSON.stringify(choix)); return true; } catch (e) { console.warn(e); return false; }
@@ -1407,11 +1574,23 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     if (e.type === "pot") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["autre"];
     if (e.type === "biberon" || e.type === "allaitement") return ["repas", d.rot === "oui" && "rot"].filter(Boolean);
     if (e.type === "humeur") return [["joyeux", "rit"].includes(d.humeur) ? "rires" : ["pleure", "boude"].includes(d.humeur) ? "pleurs" : "autre"];
+    if ((e.type === "loisir" && d.activite === "bain") || (e.type === "etape" && d.cle === "baignade") || (["loisir", "soin"].includes(e.type) && /(^|[^\p{L}])bains?($|[^\p{L}])/iu.test(d.nom || ""))) return ["bain"];
     return [["sommeil", "loisir", "etape"].includes(e.type) ? e.type : "soin"];
   }
 
-  const duree = (cle) => Math.max(...NOTES[cle].map((n) => n[2] + n[3]));
+  /* Un bruit est calculé une seule fois, puis gardé en mémoire tant que l'app est ouverte. */
+  const faits = {};
+  const bruit = (cle) => faits[cle] || (faits[cle] = Bruits.fabriquer(cle));
+  const duree = (cle) => estBruit(cle) ? bruit(cle).length / Bruits.FREQUENCE : Math.max(...NOTES[cle].map((n) => n[2] + n[3]));
   function composer(ctx, cle, quand) {
+    if (estBruit(cle)) {
+      const valeurs = bruit(cle), memoire = ctx.createBuffer(1, valeurs.length, Bruits.FREQUENCE), source = ctx.createBufferSource();
+      memoire.getChannelData(0).set(valeurs);
+      source.buffer = memoire;
+      source.connect(ctx.destination);
+      source.start(quand);
+      return;
+    }
     for (const [de, a, t, long, force, forme] of NOTES[cle]) {
       const o = ctx.createOscillator(), g = ctx.createGain(), debut = quand + t;
       o.type = forme;
@@ -1434,6 +1613,16 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     if (!ctx) ctx = new (racine.AudioContext || racine.webkitAudioContext)();
     if (ctx.state !== "running") ctx.resume().catch((e) => console.warn(e));
   }
+  /* Les bruits choisis sont calculés à l'avance, un par un, pour ne pas ralentir l'enregistrement. */
+  function preparer() {
+    const reste = actifs(Bruits.NOMS).find((cle) => !faits[cle]);
+    if (reste) setTimeout(() => { bruit(reste); preparer(); }, 120);
+  }
+  let pret = "";
+  document.addEventListener("click", () => {
+    const voulu = actifs(Bruits.NOMS).join();
+    if (voulu !== pret) { pret = voulu; preparer(); }
+  });
   document.addEventListener("click", () => { if (choix.mode !== "rien" || choix.rappel) reveiller(); }, true);
 
   /* Deux sons au plus, l'un après l'autre : la saisie pour trois bébés ne fait pas un concert. */
@@ -2953,6 +3142,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     medicament: ["Médicament", (t) => svg("svg", { viewBox: "0 0 24 24", width: t, height: t }, svg("path", { d: "M5 12l7-7a5 5 0 0 1 7 7l-7 7a5 5 0 0 1-7-7Z", class: "trace" }), svg("path", { d: "M8.500 8.500l7 7-3.500 3.500a5 5 0 0 1-7-7Z" }))],
     jeu: ["Jeu", (t) => dessin24(t, ["rect", { x: 2.5, y: 12.5, width: 9, height: 9, rx: 1.5, class: "trace" }], ["rect", { x: 12.5, y: 12.5, width: 9, height: 9, rx: 1.5 }], ["path", { d: "M12 2l5.5 9h-11Z", class: "trace" }])],
     decouverte: ["Découverte", (t) => dessin24(t, ["circle", { cx: 10, cy: 10, r: 7, class: "trace" }], ["path", { d: "M15.5 15.5L21.5 21.5", class: "trace" }], ["path", { d: "M10 6l1.2 2.8L14 10l-2.8 1.2L10 14l-1.2-2.8L6 10l2.8-1.2Z" }])],
+    bain: ["Bain", (t) => dessin24(t, ["path", { d: "M2.5 12.5h19v1.5a5.5 5.5 0 0 1-5.5 5.5H8a5.5 5.5 0 0 1-5.5-5.5Z" }], ["path", { d: "M5 12.5V5.5a2.5 2.5 0 0 1 5 0M7.5 19.5L6.5 21.5M16.5 19.5l1 2", class: "trace" }], ["circle", { cx: 14, cy: 8.5, r: 1.8 }], ["circle", { cx: 18, cy: 6, r: 1.3 }])],
     promenade: ["Promenade", (t) => dessin24(t, ["path", { d: "M4 11h15a8 8 0 0 1-15 0Z" }], ["path", { d: "M4 11a7.5 7.5 0 0 1 7.5-8v8M19 11l1.5-4H23", class: "trace" }], ["circle", { cx: 7.5, cy: 20.5, r: 2 }], ["circle", { cx: 15.5, cy: 20.5, r: 2 }])],
     histoire: ["Histoire", (t) => dessin24(t, ["path", { d: "M3 4h18v12h-9l-5 5v-5H3Z", class: "trace" }], ["path", { d: "M7 8.5h10M7 12h6", class: "trace" }])],
     livre: ["Livre", (t) => dessin24(t, ["path", { d: "M12 6Q7 3 2 5v14q5-2 10 1Z" }], ["path", { d: "M12 6q5-3 10-1v14q-5-2-10 1Z", class: "trace" }])],
@@ -3685,7 +3875,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       rot: "Le bébé a fait son rot. Le bouton « Noter le rot » n'apparaît que dans le quart d'heure après le repas. Ce logo est caché au départ : pour le voir dans l'historique, touche « Filtre », puis « Tout » ou « Rot ».",
       marque: "Le premier biberon d'une nouvelle marque de lait en poudre, pour retrouver la date du changement." }],
     ["Sommeil", "sommeil", { sommeil: "Une sieste ou une nuit. On note l'heure où le bébé s'endort, puis son réveil." }],
-    ["Loisir", "loisir", { jeu: "Un moment de jeu.", decouverte: "Découvrir un objet, un son ou une matière.", promenade: "Une sortie, à pied ou en poussette.",
+    ["Loisir", "loisir", { jeu: "Un moment de jeu.", decouverte: "Découvrir un objet, un son ou une matière.", promenade: "Une sortie, à pied ou en poussette.", bain: "Le bain, pour se laver ou pour jouer dans l'eau.",
       histoire: "Une histoire racontée.", livre: "Un livre regardé ou lu ensemble.", ecran: "Du temps devant un écran : télévision, tablette ou téléphone.", autre: "Une autre activité, dont on écrit le nom." }],
     ["Humeur", "humeur", { joyeux: "Il sourit, il est de bonne humeur.", rit: "Il rit aux éclats.", calme: "Il est éveillé et tranquille.", calin: "Il veut être dans les bras.", fatigue: "Il bâille ou se frotte les yeux.",
       agite: "Il bouge beaucoup, il a du mal à se poser.", boude: "Il fait la moue.", pleure: "Il pleure." }],

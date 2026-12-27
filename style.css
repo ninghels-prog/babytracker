@@ -339,6 +339,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .logo.l-jeu, .logo.l-histoire { fill: var(--rose); } .logo.l-jeu .trace, .logo.l-histoire .trace { stroke: var(--rose); }
 .logo.l-decouverte, .logo.l-livre { fill: var(--ocre); } .logo.l-decouverte .trace, .logo.l-livre .trace { stroke: var(--ocre); }
 .logo.l-promenade { fill: var(--vert); } .logo.l-promenade .trace { stroke: var(--vert); }
+.logo.l-bain { fill: var(--bleu); } .logo.l-bain .trace { stroke: var(--bleu); }
 .logo.l-ecran { fill: var(--alerte); } .logo.l-ecran .trace { stroke: var(--alerte); }
 .prise.avis { display: grid; gap: 8px; font-weight: 400; } .avis strong { color: var(--alerte); } .avis a { color: var(--accent); }
 .rang-boutons { display: flex; flex-wrap: wrap; gap: 8px; } .rang-boutons .bouton { flex: 1 1 auto; }

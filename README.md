@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.33.0
+# BabyTracker Multi, version 0.34.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -52,7 +52,8 @@ L'app est faite de fichiers simples, sans programme à installer ni étape de fa
 | `js/installation.js` | Le message qui propose d'installer l'app |
 | `js/miseajour.js` | Le numéro de version, et la mise à jour depuis les réglages |
 | `js/verrou.js` | Le code facultatif de la partie admin. Il évite les erreurs, ce n'est pas une vraie sécurité |
-| `js/sons.js` | Les petits sons facultatifs, fabriqués par l'appareil, et le choix de chacun |
+| `js/bruits.js` | Les bruits calculés par l'appareil (prout, eau, voix, hochet) |
+| `js/sons.js` | Les sons facultatifs après une saisie, et le choix de chacun |
 | `js/rappels.js` | Le rappel quand l'app est ouverte, et le fichier `.ics` pour l'agenda du téléphone |
 | `babytracker-essai.html` | L'app entière en un seul fichier, créée par `outils/faire-essai.mjs` |
 | `sw.js` | Permet d'ouvrir l'app sans réseau |
@@ -91,6 +92,7 @@ Depuis 0.28.0 : une habitude peut porter `moment` (`matin, midi, apresmidi, soir
 Depuis 0.31.0 : événement `visite` (`poids` en grammes, `taille` et `crane` en millimètres, `pointure`, `dents`, `oeilGauche`, `oeilDroit`, `audition`, `vaccins`, `motif`, `prochain`, `maison`) et événement `etape` (`cle`, et `nom` si la clé est `autre`).
 
 Depuis 0.32.0 : `proprete` sur la fiche d'un enfant (`pot`, `jour`, `propre`, ou vide pour les couches) et événement `pot` (`urine`, `selles`, les deux à faux pour un essai).
+Depuis 0.34.0 : `bain` parmi les activités de loisir.
 La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
 Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
 
