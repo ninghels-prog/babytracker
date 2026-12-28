@@ -88,14 +88,15 @@ test("fusion : la révision la plus haute gagne et une suppression ne revient pa
   assert.equal(R.fusionner(recu, local).bilan.misAJour, 1);
 });
 
-test("fusion : même révision, contenu différent, la version locale reste et le conflit est compté", () => {
+test("fusion : même révision, contenu différent, le conflit est compté et les deux téléphones gardent la même version", () => {
   const local = docAvec([bib("a", "lea", 1, 100, 100)]);
   const recu = JSON.parse(JSON.stringify(local));
   assert.equal(R.fusionner(local, recu).bilan.conflits, 0);
   recu.evenements[0].details.mlBus = 50;
   const r = R.fusionner(local, recu);
   assert.equal(r.bilan.conflits, 1);
-  assert.equal(r.doc.evenements[0].details.mlBus, 100);
+  assert.deepEqual(R.fusionner(recu, local).doc.evenements, r.doc.evenements);
+  assert.deepEqual([r.doc.evenements[0].details.mlBus, r.doc.evenements[0].ecartee.details.mlBus].sort(), [100, 50]);
 });
 
 test("fichiers de sauvegarde abîmés refusés", () => {
