@@ -291,7 +291,7 @@ test("une garde : seulement ses heures, ses saisies sont rendues avant tout effa
   a.doc.acces.push({ id: "acc_g", personneId: "per_g", portee: "tout", fratrieIds: [], ...R.accesPour("garde", 4, null, T), suivi: R.suiviNeuf(a.meta, T) });
   /* Comme l'app : fusion, confirmation, puis allègement. */
   const passer = async (de, vers, dernier, le, invite) => {
-    const x = await transmettre(E.paquet(de.doc, de.meta, dernier, le, V, [], invite)), r = E.recevoir(vers.doc, vers.meta, x, V);
+    const x = await transmettre(E.paquet(de.doc, de.meta, dernier, le, V, [], invite, { invite: !!invite })), r = E.recevoir(vers.doc, vers.meta, x, V);
     if (x.invite) vers.meta.personneId = x.invite;
     vers.meta = E.confirme(vers.meta, x);
     vers.doc = E.alleger(r.doc, vers.meta, R.droits(r.doc, vers.meta.personneId, le));
@@ -337,4 +337,63 @@ test("une habitude de la famille passe à l'autre téléphone, une habitude gard
   const recu = E.recevoir(b.doc, b.meta, p, V).doc.enfants.find((e) => e.id === id);
   assert.deepEqual(recu.habitudes, [{ apres: null, prevoir: "repas", moment: "midi" }]);
   assert.equal(R.plagesDe(recu).midi[0], "11:15");
+});
+
+test("un seul enfant partagé : l'autre ne se devine pas, et ce qui manque n'est jamais une suppression", async () => {
+  const { a, b, lea, tom } = await famille(), g = telephone("g");
+  const soin = (id, enfantId, prevus, nom) => ({ id, genre: "medicament", nom, enfantId, prevus, suivi: R.suiviNeuf(a.meta, T) });
+  const prevu = (enfantId) => ({ enfantId, fois: 1, dose: null, unite: null });
+  a.doc.soins.push(soin("soi_1", null, [prevu(lea), prevu(tom)], "Vitamine D"), soin("soi_2", null, [prevu(tom)], "Remede-de-Tom"), soin("soi_3", tom, [], "Autre-de-Tom"));
+  const autre = R.nouvelleResponsable("per_z", 8, a.meta, T); autre.nom = "Zoé-garde-Tom"; a.doc.personnes.push(autre);
+  a.doc.acces.push({ id: "acc_z", personneId: "per_z", portee: "tout", fratrieIds: [], ...R.accesPour("garde", 4, null, T), enfantIds: [tom], suivi: R.suiviNeuf(a.meta, T) });
+  a.doc.espace.supprimes = [{ enfantId: "enf_parti", le: R.versIso(T) }];
+  const bLea = a.biberon(lea, 110, 2 * H), bTom = a.biberon(tom, 120, 2 * H), vieuxLea = a.biberon(lea, 90, 200 * H), vieuxTom = a.biberon(tom, 95, 200 * H);
+  a.doc.personnes.push(R.nouvelleResponsable("per_g", 9, a.meta, T));
+  a.doc.acces.push({ id: "acc_g", personneId: "per_g", portee: "tout", fratrieIds: [], ...R.accesPour("proche", null, null, T), enfantIds: [lea], suivi: R.suiviNeuf(a.meta, T) });
+  const rien = (x) => { const t = JSON.stringify(x); for (const mot of ["Tom", tom, bTom, vieuxTom, "per_z", "Zoé", "enf_parti", "soi_2", "soi_3"]) assert.ok(!t.includes(mot), mot); };
+  const passer = async (de, vers, dernier, le, invite) => {
+    const x = await transmettre(E.paquet(de.doc, de.meta, dernier, le, V, ["evt_x>" + bTom], invite, { invite: !!invite })), r = E.recevoir(vers.doc, vers.meta, x, V);
+    if (x.invite) vers.meta.personneId = x.invite;
+    vers.meta = E.confirme(vers.meta, x); vers.doc = E.alleger(r.doc, vers.meta, R.droits(r.doc, vers.meta.personneId, le));
+    assert.equal(R.erreurDocument(vers.doc), null);
+    return x;
+  };
+  let x = await passer(a, g, null, T, "per_g"); rien(x); rien(g.doc);
+  assert.deepEqual(g.doc.enfants.map((e) => e.prenom), ["Léa"]);
+  assert.equal(R.droits(g.doc, "per_g", T).admin, false);
+  const mien = g.biberon(lea, 77, -H); g.bus(bLea, 105, T + H);
+  x = await passer(g, a, null, T + 2 * H); assert.ok(x.partiel); x = await passer(a, g, x, T + 2 * H); rien(x); rien(g.doc);
+  assert.ok(g.evt(vieuxLea), "l'historique complet de Léa arrive"); assert.equal(E.fini(g.doc, g.meta, x, T + 2 * H), true);
+  /* Chez le parent : tout est encore là, et les rappels de Tom aussi. */
+  assert.ok(a.evt(mien)); assert.equal(a.evt(bLea).details.mlBus, 105); assert.ok(a.evt(bTom)); assert.ok(a.evt(vieuxTom));
+  assert.equal(a.doc.enfants.length, 2); assert.equal(a.doc.soins.length, 3); assert.equal(a.doc.soins[0].prevus.length, 2);
+  await echanger(a, b); assert.deepEqual(etat(a), etat(b)); assert.equal(b.doc.enfants.length, 2);
+  /* On partage aussi Tom, puis on retire Léa : elle disparaît du téléphone, sans trace de suppression, après le retour des saisies. */
+  const droits = (ids, le) => { const i = a.doc.acces.findIndex((y) => y.id === "acc_g"); a.doc.acces[i] = R.reviser(a.doc.acces[i], { enfantIds: ids }, a.meta, le); };
+  droits([lea, tom], T + 3 * H); x = await passer(g, a, null, T + 3 * H); await passer(a, g, x, T + 3 * H);
+  assert.equal(g.doc.enfants.length, 2); assert.ok(g.evt(vieuxTom)); assert.equal(g.doc.soins.find((s) => s.id === "soi_1").prevus.length, 2);
+  droits([tom], T + 4 * H); const dernier = g.biberon(lea, 60, -4 * H);
+  await passer(a, g, null, T + 5 * H, "per_g"); assert.ok(g.evt(dernier), "pas encore rendue"); assert.equal(g.evt(vieuxLea), undefined);
+  x = await passer(g, a, null, T + 6 * H); x = await passer(a, g, x, T + 6 * H);
+  assert.deepEqual(g.doc.enfants.map((e) => e.prenom), ["Tom"]); assert.equal(g.doc.espace.supprimes?.some((s) => s.enfantId === lea) || false, false);
+  assert.ok(a.evt(dernier)); assert.ok(a.evt(vieuxLea)); assert.equal(a.doc.enfants.length, 2);
+  /* Accès retiré : seulement l'état de son accès. */
+  a.doc.personnes = a.doc.personnes.map((p) => p.id === "per_g" ? R.reviser(p, { supprimeLe: R.versIso(T + 7 * H) }, a.meta, T + 7 * H) : p);
+  x = E.paquet(a.doc, a.meta, x, T + 7 * H, V, [], "per_g"); assert.equal(x.doc.enfants.length + x.doc.evenements.length + x.doc.soins.length, 0); assert.deepEqual(x.doc.personnes.map((p) => p.id), ["per_g"]);
+});
+
+test("un fichier de nouveautés : complet sans échange précédent, court ensuite, illisible pour les autres", async () => {
+  const { a, b, lea } = await famille(), secret = E.nouveauSecret(), cleB = await E.cleDePersonne(secret, "per_b"), cleC = await E.cleDePersonne(secret, "per_c");
+  const vieux = a.biberon(lea, 100, 300 * H), neuf = a.biberon(lea, 110, H);
+  let p = E.paquet(a.doc, a.meta, null, T, V, [], "per_b", { contacts: [] });
+  const f = await E.sceller(p, cleB, "per_b"); assert.ok(!f.includes("Léa") && !f.includes("biberon")); assert.ok(E.estScelle(JSON.parse(f)));
+  const lu = await E.desceller(JSON.parse(f), (id) => id === "per_b" ? cleB : null);
+  b.doc = E.recevoir(b.doc, b.meta, lu, V).doc; assert.ok(b.evt(vieux) && b.evt(neuf)); assert.deepEqual(etat(a), etat(b));
+  await assert.rejects(E.desceller(JSON.parse(f), () => null), /pas destiné/);
+  await assert.rejects(E.desceller(JSON.parse(f), () => cleC), /ne s'ouvre pas/);
+  const abime = JSON.parse(f); abime.cle = "per_c"; await assert.rejects(E.desceller(abime, () => cleB), /ne s'ouvre pas/);
+  /* B répond en sachant ce que A avait : seules les nouveautés partent, avec la confirmation de ce qui a été lu. */
+  const seul = b.biberon(lea, 70, -H); p = E.paquet(b.doc, b.meta, null, T + 2 * H, V, [], "per_a", { contacts: [{ appareilId: lu.appareilId, le: lu.le, resume: lu.resume }] });
+  assert.ok(p.doc.evenements.some((e) => e.id === seul)); assert.ok(!p.doc.evenements.some((e) => e.id === vieux));
+  assert.equal(E.confirme(a.meta, p).rendu, lu.le);
 });

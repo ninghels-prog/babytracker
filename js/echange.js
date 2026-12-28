@@ -50,49 +50,83 @@
 
   /* ---------- Paquet ---------- */
 
-  /* Ce qu'une garde temporaire peut voir : ce qui touche ses heures, et rien d'avant. */
-  const visible = (e, droits) => !droits.depuis || Date.parse(e.fin || e.debut) >= Date.parse(droits.depuis) || e.type === "sommeil" && !e.fin && !e.suivi.supprimeLe;
-  /* Les saisies faites sur ce téléphone, que personne n'a encore reçues. « rendu » : l'heure du dernier code dont un autre a confirmé la lecture. */
-  const aRendre = (doc, meta) => doc.evenements.filter((e) => e.suivi.appareilId === meta.appareilId && !(meta.rendu && Date.parse(e.suivi.modifieLe) <= Date.parse(meta.rendu)));
-  const confirme = (meta, recu) => recu.avec === meta.appareilId && !!recu.repond && !(meta.rendu && Date.parse(meta.rendu) >= Date.parse(recu.repond)) ? Object.assign({}, meta, { rendu: recu.repond }) : meta;
-  /* Une garde ne conserve que ce qu'elle peut voir, et ce qu'elle doit encore rendre. */
+  /* Ce qu'une personne peut voir : ses enfants seulement, et pour une garde, ce qui touche ses heures. */
+  const visible = (e, droits) => (!droits.enfants || droits.enfants.includes(e.enfantId)) &&
+    (!droits.depuis || Date.parse(e.fin || e.debut) >= Date.parse(droits.depuis) || e.type === "sommeil" && !e.fin && !e.suivi.supprimeLe);
+  /* Les saisies faites sur ce téléphone, que personne n'a encore reçues. « rendu » : l'heure du dernier envoi dont un autre a confirmé la lecture.
+     Les heures s'arrêtent à la seconde : dans le doute, une saisie est renvoyée. */
+  const aRendre = (doc, meta) => doc.evenements.filter((e) => e.suivi.appareilId === meta.appareilId && !(meta.rendu && Date.parse(e.suivi.modifieLe) < Date.parse(meta.rendu)));
+  function confirme(meta, recu) {
+    const le = recu.avec === meta.appareilId ? recu.repond : (recu.recus || {})[meta.appareilId];
+    return le && !(meta.rendu && Date.parse(meta.rendu) >= Date.parse(le)) ? Object.assign({}, meta, { rendu: le }) : meta;
+  }
+  const sansPrevus = (s, garde) => (s.prevus || []).every((p) => garde(p.enfantId)) ? s : Object.assign({}, s, { prevus: s.prevus.filter((p) => garde(p.enfantId)) });
+  /* Un téléphone limité ne conserve que ce qu'il peut voir, et ce qu'il doit encore rendre. Ce n'est pas une suppression : aucune trace n'en est gardée. */
   function alleger(doc, meta, droits) {
-    if (!droits.depuis) return doc;
-    const dus = new Set(aRendre(doc, meta).map((e) => e.id));
-    return Object.assign({}, doc, { evenements: doc.evenements.filter((e) => dus.has(e.id) || visible(e, droits)) });
+    if (!droits.limite) return doc;
+    const dus = new Set(aRendre(doc, meta).map((e) => e.id)), evenements = doc.evenements.filter((e) => dus.has(e.id) || visible(e, droits));
+    if (!droits.enfants) return Object.assign({}, doc, { evenements });
+    const encore = new Set([...droits.enfants, ...evenements.map((e) => e.enfantId)]), garde = (id) => encore.has(id);
+    return Object.assign({}, doc, { evenements, enfants: doc.enfants.filter((e) => garde(e.id)), soins: doc.soins.filter((s) => !s.enfantId || garde(s.enfantId)).map((s) => sansPrevus(s, garde)) });
   }
 
-  /* « recu » : le dernier paquet de l'autre téléphone, ou null au premier code. « invite » : la personne qui va le rejoindre, ou null. */
-  function paquet(doc, meta, recu, maintenant, version, distincts, invite) {
+  /* Le suivi tel que cette personne peut le recevoir : rien ne doit laisser deviner un enfant qui n'est pas partagé avec elle. */
+  function pourPersonne(doc, id, droits, evenements) {
+    const e = doc.espace, moi = (x) => x === id;
+    /* L'accès est terminé : seulement l'état de cet accès. */
+    if (droits.fini) return Object.assign({}, doc, { espace: Object.assign({}, e, { supprimes: undefined, reunis: undefined }), fratries: [], enfants: [], appareils: [], soins: [], evenements: [],
+      personnes: doc.personnes.filter((p) => moi(p.id)), acces: doc.acces.filter((a) => moi(a.personneId)).map((a) => Object.assign({}, a)) });
+    if (!droits.enfants) return Object.assign({}, doc, { evenements });
+    const garde = (x) => droits.enfants.includes(x), auteurs = new Set(evenements.map((x) => x.suivi.auteurId)), admins = new Set(R.admins(doc).map((p) => p.id));
+    const personnes = doc.personnes.filter((p) => moi(p.id) || admins.has(p.id) || auteurs.has(p.id)), la = new Set(personnes.map((p) => p.id));
+    const enfants = doc.enfants.filter((x) => garde(x.id));
+    /* Un soin « pour tous » qui n'a jamais servi à ces enfants pourrait en révéler un autre. */
+    const notes = new Set(doc.evenements.filter((x) => garde(x.enfantId) && x.details && x.details.nom).map((x) => R.cleNom(x.details.nom)));
+    return Object.assign({}, doc, { enfants, personnes, appareils: [],
+      espace: Object.assign({}, e, { supprimes: e.supprimes && e.supprimes.filter((x) => garde(x.enfantId)), reunis: e.reunis && e.reunis.filter((x) => garde(x.vers) || la.has(x.vers)) }),
+      evenements: evenements.map((x) => x.ecartee && !garde(x.ecartee.enfantId) ? Object.assign({}, x, { ecartee: undefined }) : x),
+      fratries: doc.fratries.filter((f) => enfants.some((x) => x.fratrieId === f.id)),
+      acces: doc.acces.filter((a) => la.has(a.personneId)).map((a) => moi(a.personneId) || !a.enfantIds ? a : Object.assign({}, a, { enfantIds: undefined })),
+      soins: doc.soins.filter((s) => s.enfantId ? garde(s.enfantId) : (s.prevus || []).some((p) => garde(p.enfantId)) || notes.has(R.cleNom(s.nom))).map((s) => sansPrevus(s, garde)) });
+  }
+
+  /* « recu » : le dernier paquet de l'autre téléphone, ou null au premier code. « vers » : la personne à qui ce paquet est destiné, si on la connaît déjà.
+     « o.invite » : elle rejoint la famille avec ce code. « o.contacts » : pour un fichier, ce que ses téléphones avaient aux derniers échanges. */
+  function paquet(doc, meta, recu, maintenant, version, distincts, vers, o) {
+    const { invite, contacts } = o || {};
     const depuis = R.versIso(+maintenant - DETAIL).slice(0, 10);
     const ignores = ignoresAvec(doc, recu);
-    /* Les droits de celui qui lira : une garde ne reçoit que ses heures, et plus rien après la fin. */
-    const lecteur = invite || recu && recu.personneId, connu = lecteur && doc.personnes.some((p) => p.id === lecteur);
+    const lecteur = vers || recu && recu.personneId, connu = lecteur && doc.personnes.some((p) => p.id === lecteur);
     const siens = connu ? R.droits(doc, lecteur, maintenant) : null, miens = R.droits(doc, meta.personneId, maintenant);
+    const manque = (r) => { const la = new Set(ecarts(resume(doc, r.depuis), r, ignores)); return (e) => la.has(caseDe("evenements", e, r.depuis)); };
     let envoyer;
     if (siens && siens.fini) envoyer = () => false;
-    else if (siens && siens.depuis) envoyer = (e) => visible(e, siens) && !(recu && recu.liste && recu.liste[e.id] === marque(e));
-    else if (miens.depuis) { const dus = new Set(aRendre(doc, meta).map((e) => e.id)); envoyer = (e) => dus.has(e.id); }
-    else if (recu) {
-      const la = new Set(ecarts(resume(doc, recu.resume.depuis), recu.resume, ignores));
-      envoyer = (e) => la.has(caseDe("evenements", e, recu.resume.depuis));
-    } else envoyer = (e) => Date.parse(e.suivi.modifieLe) > +maintenant - RECENT;
-    const d = Object.assign({}, doc, {
-      /* Les photos sont trop lourdes pour un QR code : seule leur empreinte part, pour savoir s'il en manque une. */
-      enfants: doc.enfants.map((e) => Object.assign(sansPhoto(e), e.photoEnAttente ? {} : { photoCle: e.photo ? court(empreinte(e.photo)) : null })),
-      evenements: doc.evenements.filter((e) => !ignores.has(e.enfantId) && envoyer(e))
-    });
-    return Object.assign({ format: FORMAT, version, le: R.versIso(maintenant), appareilId: meta.appareilId, personneId: meta.personneId, doc: d, resume: resume(doc, depuis), distincts: distincts || [] },
-      recu && recu.le && { avec: recu.appareilId, repond: recu.le }, invite && { invite },
+    else if (miens.limite) { const dus = new Set(aRendre(doc, meta).map((e) => e.id)); envoyer = (e) => dus.has(e.id); }
+    else if (siens && siens.depuis) envoyer = (e) => !(recu && recu.liste && recu.liste[e.id] === marque(e));
+    else if (contacts) { const l = contacts.map((c) => manque(c.resume)); envoyer = (e) => !l.length || l.some((f) => f(e)); }
+    else if (recu) envoyer = manque(recu.resume);
+    else envoyer = (e) => Date.parse(e.suivi.modifieLe) > +maintenant - RECENT;
+    const evenements = doc.evenements.filter((e) => !ignores.has(e.enfantId) && envoyer(e) && (!siens || visible(e, siens)));
+    let d = siens ? pourPersonne(doc, lecteur, siens, evenements) : Object.assign({}, doc, { evenements });
+    /* Un téléphone limité ne rend que ses saisies, et les soins qu'il a ajoutés à la liste : ses fiches ne sont qu'une copie partielle. */
+    if (miens.limite) d = Object.assign({}, d, { fratries: [], enfants: [], personnes: [], acces: [], appareils: [], soins: doc.soins.filter((s) => s.suivi.appareilId === meta.appareilId && s.suivi.revision === 1),
+      espace: Object.assign({}, doc.espace, { supprimes: undefined, reunis: undefined }) });
+    /* Les photos sont trop lourdes pour un QR code : seule leur empreinte part, pour savoir s'il en manque une. */
+    d.enfants = d.enfants.map((e) => Object.assign(sansPhoto(e), e.photoEnAttente ? {} : { photoCle: e.photo ? court(empreinte(e.photo)) : null }));
+    const filtre = siens && (siens.limite || siens.fini);
+    return Object.assign({ format: FORMAT, version, le: R.versIso(maintenant), appareilId: meta.appareilId, personneId: meta.personneId, doc: d,
+      resume: filtre ? { depuis, cases: {} } : resume(doc, depuis), distincts: filtre ? [] : distincts || [] },
+      recu && recu.le && { avec: recu.appareilId, repond: recu.le }, vers && { pour: vers }, invite && { invite: vers }, miens.limite && { partiel: true },
+      contacts && { recus: Object.fromEntries(contacts.map((c) => [c.appareilId, c.le])) },
       miens.depuis && { liste: Object.fromEntries(doc.evenements.map((e) => [e.id, marque(e)])) });
   }
 
   const marque = (e) => court(empreinte(R.stable(e)));
 
-  /* L'échange est-il terminé, vu d'ici ? Une garde n'a jamais les mêmes données que les autres : elle a fini quand ses saisies sont confirmées. */
+  /* L'échange est-il terminé, vu d'ici ? Un téléphone limité n'a jamais les mêmes données que les autres : il a fini quand ses saisies sont confirmées. */
   function fini(doc, meta, recu, maintenant) {
-    if (R.droits(doc, meta.personneId, maintenant).depuis) return recu.avec === meta.appareilId && !aRendre(doc, meta).length;
-    return !recu.liste && pareils(doc, recu);
+    if (R.droits(doc, meta.personneId, maintenant).limite) return recu.avec === meta.appareilId && !aRendre(doc, meta).length;
+    return !recu.partiel && pareils(doc, recu);
   }
 
   /* Remet la photo que ce téléphone connaît déjà, et note s'il en manque une. */
@@ -122,14 +156,29 @@
       /* On rejoint : les fiches vides créées au premier démarrage disparaissent. */
       base = Object.assign({}, doc, { espace: recu.doc.espace, fratries: [], enfants: [], personnes: [], acces: [], soins: [], evenements: [], appareils: doc.appareils.filter((a) => a.id === meta.appareilId) });
     }
-    const partis = new Set(supprimes(base));
-    let d = avecPhotos(recu.doc, base);
+    const partis = new Set(supprimes(base)), miens = R.droits(base, meta.personneId, new Date()), siens = base.personnes.some((p) => p.id === recu.personneId) && R.droits(base, recu.personneId, new Date());
+    let envoi = recu.doc;
+    if (recu.partiel || siens && siens.limite) {
+      /* Il vient d'un téléphone qui n'a qu'une partie du suivi : ses saisies comptent, pas ses fiches, et rien de ce qui lui manque. */
+      const connus = new Set(base.enfants.map((e) => e.id)), soins = new Set(base.soins.map((s) => s.id));
+      envoi = Object.assign({}, envoi, { espace: base.espace, fratries: [], enfants: [], personnes: [], acces: [], appareils: [], evenements: envoi.evenements.filter((e) => connus.has(e.enfantId)),
+        soins: envoi.soins.filter((s) => !soins.has(s.id) && (!s.enfantId || connus.has(s.enfantId)) && (s.prevus || []).every((p) => connus.has(p.enfantId))) });
+    } else if (miens.limite) {
+      /* À l'inverse, la version d'un parent remplace la copie partielle d'ici, même si le nombre de changements est le même. */
+      const neuf = {};
+      for (const c of ["fratries", "soins", "personnes", "acces"]) {
+        const la = new Map(envoi[c].map((o) => [o.id, o]));
+        neuf[c] = base[c].map((o) => { const n = la.get(o.id); return n && (!n.suivi || !o.suivi || R.relation(o, n) === "egal") ? n : o; });
+      }
+      base = Object.assign({}, base, neuf);
+    }
+    let d = avecPhotos(envoi, base);
     d = Object.assign({}, d, { enfants: d.enfants.filter((e) => !partis.has(e.id)), evenements: d.evenements.filter((e) => !partis.has(e.enfantId)),
       soins: d.soins.filter((s) => !partis.has(s.enfantId)).map((s) => (s.prevus || []).some((p) => partis.has(p.enfantId)) ? Object.assign({}, s, { prevus: s.prevus.filter((p) => !partis.has(p.enfantId)) }) : s) });
     let r, erreur;
     try { r = R.fusionner(base, d); erreur = R.erreurDocument(r.doc); } catch (e) { console.error(e); erreur = "Ces données ne sont pas lisibles."; }
     if (erreur) throw new Error(versionAilleurs ? plusVieux : erreur.replace("Ce fichier n'est pas une sauvegarde valable de l'app.", "Ces données ne sont pas lisibles."));
-    const la = new Set(supprimes(recu.doc));
+    const la = new Set(supprimes(envoi));
     return Object.assign(r, { supprimesAilleurs: r.doc.enfants.filter((e) => la.has(e.id)) });
   }
   const plusVieux = "Les deux téléphones n'ont pas la même version de l'app. Mets-les à jour tous les deux dans les réglages, puis recommence. Rien n'a été modifié.";
@@ -241,5 +290,41 @@
     };
   }
 
-  return { FORMAT, aRendre, confirme, alleger, fini, resume, pareils, paquet, recevoir, lien, estVide, avecPhotos, doublons, memesFiches, cleDe, decalage, compressible, serrer, ouvrir, versTexte, versOctets, cadres, lecteur };
+  /* ---------- Fichier chiffré ---------- */
+
+  /* Chaque famille a un secret, créé sur le téléphone d'un responsable permanent et transmis par QR code aux autres permanents.
+     Une personne qui n'en est pas une reçoit seulement sa propre clé : elle n'ouvre que les fichiers qui la concernent. */
+  const hexa = (o) => Array.from(new Uint8Array(o), (x) => x.toString(16).padStart(2, "0")).join("");
+  const octetsDe = (h) => Uint8Array.from(h.match(/../g) || [], (x) => parseInt(x, 16));
+  const nouveauSecret = () => hexa(crypto.getRandomValues(new Uint8Array(32)));
+  async function cleDePersonne(secret, personneId) {
+    const k = await crypto.subtle.importKey("raw", octetsDe(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return hexa(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("fichier:" + personneId)));
+  }
+  const APP = "babytracker-nouveautes";
+  const enBase64 = (o) => { let t = ""; for (let i = 0; i < o.length; i += 8192) t += String.fromCharCode(...o.subarray(i, i + 8192)); return btoa(t); };
+  const deBase64 = (t) => Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+  const attache = (x) => new TextEncoder().encode([APP, x.v, x.espace, x.cle].join("|"));
+  /* « personneId » : la personne dont la clé ferme le fichier. En clair, il n'y a que des identifiants tirés au hasard. */
+  async function sceller(p, cle, personneId) {
+    const iv = crypto.getRandomValues(new Uint8Array(12)), x = { app: APP, v: 1, espace: p.doc.espace.id, cle: personneId };
+    const k = await crypto.subtle.importKey("raw", octetsDe(cle), "AES-GCM", false, ["encrypt"]);
+    const donnees = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: attache(x) }, k, await serrer(p)));
+    return JSON.stringify(Object.assign(x, { iv: enBase64(iv), donnees: enBase64(donnees) }));
+  }
+  const estScelle = (x) => !!x && x.app === APP;
+  /* « trouverCle » : reçoit l'identifiant de la personne, et donne sa clé ou null. */
+  async function desceller(x, trouverCle) {
+    if (x.v !== 1) throw new Error(plusVieux);
+    const cle = await trouverCle(x.cle);
+    if (!cle) throw new Error("Ce fichier n'est pas destiné à la personne qui utilise ce téléphone. Rien n'a été modifié.");
+    let clair;
+    try {
+      const k = await crypto.subtle.importKey("raw", octetsDe(cle), "AES-GCM", false, ["decrypt"]);
+      clair = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: deBase64(x.iv), additionalData: attache(x) }, k, deBase64(x.donnees)));
+    } catch (e) { throw new Error("Ce fichier ne s'ouvre pas : il est abîmé, ou les deux téléphones n'ont pas la même clé. Faites un échange par QR code, puis recommencez."); }
+    return ouvrir(clair);
+  }
+
+  return { FORMAT, nouveauSecret, cleDePersonne, sceller, estScelle, desceller, aRendre, confirme, alleger, fini, resume, pareils, paquet, recevoir, lien, estVide, avecPhotos, doublons, memesFiches, cleDe, decalage, compressible, serrer, ouvrir, versTexte, versOctets, cadres, lecteur };
 });

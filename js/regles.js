@@ -90,14 +90,16 @@
     return Object.assign({ role: { admin: "admin", lecture: "lecture" }[profil] || "edition", reglages: profil === "permanent", jusqua: null, depuis: null },
       profil === "garde" && { jusqua: versIso((suite ? Date.parse(actuel.jusqua) : +maintenant) + heures * HEURE), depuis: suite && actuel.depuis || versIso(+maintenant - HEURES_GARDE * HEURE) });
   }
-  /* « fini » : la durée est écoulée, ou la personne a été retirée. */
+  /* « fini » : la durée est écoulée, ou la personne a été retirée. « enfants » : les seuls enfants partagés avec elle, ou null pour tous.
+     « limite » : son téléphone n'a qu'une partie du suivi. Ce qui lui manque n'est jamais une suppression. */
   function droits(doc, personneId, maintenant) {
     const p = doc.personnes.find((x) => x.id === personneId);
     const a = doc.acces.filter((x) => x.personneId === personneId).sort((x, y) => PROFILS.indexOf(profilDe(x)) - PROFILS.indexOf(profilDe(y)))[0];
     const la = p && !p.suivi.supprimeLe;
     const profil = la && admins(doc).some((x) => x.id === personneId) ? "admin" : a ? profilDe(a) : "proche";
     const jusqua = profil === "garde" ? a.jusqua : null;
-    return { profil, admin: la && profil === "admin" || false, reglages: la && ["admin", "permanent"].includes(profil) || false, noter: profil !== "lecture", jusqua, depuis: profil === "garde" ? a.depuis || null : null,
+    const enfants = a && Array.isArray(a.enfantIds) && !["admin", "permanent"].includes(profil) ? a.enfantIds : null;
+    return { enfants, limite: !!enfants || profil === "garde" && !!a.depuis, profil, admin: la && profil === "admin" || false, reglages: la && ["admin", "permanent"].includes(profil) || false, noter: profil !== "lecture", jusqua, depuis: profil === "garde" ? a.depuis || null : null,
       retire: !la, fini: !la || !!jusqua && Date.parse(jusqua) <= +maintenant };
   }
 
@@ -564,7 +566,8 @@
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
-    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || [a.jusqua, a.depuis].some((x) => ![undefined, null].includes(x) && !dateValide(x)) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
+    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || [a.jusqua, a.depuis].some((x) => ![undefined, null].includes(x) && !dateValide(x)) ||
+      ![undefined, null].includes(a.enfantIds) && (!Array.isArray(a.enfantIds) || a.enfantIds.some((x) => typeof x !== "string")) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
     for (const p of doc.personnes) if (typeof p.nom !== "string" || !p.nom.trim() || ![null, true, false].includes(p.allaite) ||
       ![undefined, null].includes(p.qualite) && (typeof p.qualite !== "string" || !p.qualite.trim() || p.qualite.length > 40) || !suiviOk(p.suivi)) return non;
     for (const m of doc.soins) {
@@ -686,7 +689,7 @@
     const but = (id) => { let n = id; for (let i = 0; vers.has(n) && i <= vers.size; i++) n = vers.get(n); return la.has(n) ? n : id; };
     const sans = (l) => l.filter((o) => but(o.id) === o.id);
     const porter = (cle) => (o) => o[cle] && but(o[cle]) !== o[cle] ? Object.assign({}, o, { [cle]: but(o[cle]) }) : o;
-    return Object.assign({}, doc, { enfants: sans(doc.enfants), personnes: sans(doc.personnes), acces: doc.acces.map(porter("personneId")), evenements: doc.evenements.map(porter("enfantId")),
+    return Object.assign({}, doc, { enfants: sans(doc.enfants), personnes: sans(doc.personnes), acces: doc.acces.map(porter("personneId")).map((a) => !(a.enfantIds || []).some((id) => but(id) !== id) ? a : Object.assign({}, a, { enfantIds: [...new Set(a.enfantIds.map(but))] })), evenements: doc.evenements.map(porter("enfantId")),
       soins: doc.soins.map(porter("enfantId")).map((s) => !(s.prevus || []).some((p) => but(p.enfantId) !== p.enfantId) ? s
         : Object.assign({}, s, { prevus: s.prevus.map(porter("enfantId")).filter((p, i, l) => l.findIndex((q) => q.enfantId === p.enfantId) === i) })) });
   }
@@ -759,6 +762,6 @@
   }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
-    estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
+    estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, relation, age, echelleBiberon, repasRegle, repasPropose,
     decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, droits, PROFILS, accesPour, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, stable, sansEnfant, memeFamille, reunir, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
