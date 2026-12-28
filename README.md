@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.35.0
+# BabyTracker Multi, version 0.36.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -13,7 +13,8 @@ The app is in French, it is not ready for general use, and it gives no medical a
 
 - **Ce n'est pas un avis médical.** L'app garde la trace de ce que tu notes. Elle ne propose ni dose ni
   diagnostic, et ne vérifie pas les doses. En cas de doute, demande à un professionnel de santé.
-- **Tes données restent sur ton appareil.** L'app n'envoie rien sur Internet.
+- **Tes données restent sur ton appareil.** L'app n'envoie rien sur Internet. L'échange entre deux
+  téléphones passe par des QR codes affichés à l'écran.
 - **Elles ne sont pas chiffrées,** ni sur l'appareil ni dans le fichier de sauvegarde. Le code de la partie
   admin évite les erreurs, ce n'est pas une vraie sécurité.
 - **Les conseils sur les écrans** résument une page de l'UNICEF et une page de l'OMS, citées dans l'app.
@@ -36,7 +37,8 @@ N'envoie ni sauvegarde ni information de santé sur un enfant.
 
 ## Licence
 
-Aucune licence n'est accordée pour l'instant : tous droits réservés.
+Aucune licence n'est accordée pour l'instant : tous droits réservés. Les deux bibliothèques de `js/lib/`
+gardent leur propre licence (MIT et Apache 2.0), voir `js/lib/LICENCES.txt`.
 
 ## Pour les personnes qui développent
 
@@ -46,6 +48,8 @@ L'app est faite de fichiers simples, sans programme à installer ni étape de fa
 |---|---|
 | `index.html`, `style.css` | La page et son apparence |
 | `js/regles.js` | Les calculs et les contrôles (quantité bue, total sur 24 h, fusion) |
+| `js/echange.js` | L'échange entre deux téléphones : ce qui manque à l'autre, le découpage en QR codes, les doublons à signaler |
+| `js/lib/` | Dessiner un QR code (qrcode-generator) et le lire (jsQR) |
 | `js/stockage.js` | La couche d'abstraction des données : le seul fichier à remplacer pour passer au cloud |
 | `js/app.js` | Les écrans |
 | `js/ambiance.js` | Les fonds d'écran dessinés, et le mode clair ou sombre |
@@ -94,6 +98,10 @@ Depuis 0.31.0 : événement `visite` (`poids` en grammes, `taille` et `crane` en
 Depuis 0.32.0 : `proprete` sur la fiche d'un enfant (`pot`, `jour`, `propre`, ou vide pour les couches) et événement `pot` (`urine`, `selles`, les deux à faux pour un essai).
 Depuis 0.34.0 : `bain` parmi les activités de loisir.
 Depuis 0.35.0 : événement `hygiene` (`gestes`, une liste parmi `bain, toilette, cheveux, visage, yeux, nez, oreilles, dents, ongles, genitales, nombril, creme`, et `minutes` pour le bain). L'activité `bain` de la 0.34.0 reste lisible. Les thèmes non suivis sont dans `meta.caches`, sur l'appareil.
+Depuis 0.36.0, pour l'échange entre téléphones : `suivi.versions` compte les changements de chaque appareil et dit si deux versions sont parallèles ;
+`ecartee` garde l'autre version d'une saisie changée des deux côtés ; `espace.reunis` (`de`, `vers`) relie deux fiches du même enfant ou de la même personne ;
+`espace.anciens` garde les identifiants des suivis réunis ; `photoEnAttente` signale une photo que les codes n'ont pas transportée.
+Une fusion donne le même résultat sur les deux téléphones, quel que soit celui qui commence.
 La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
 Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
 

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons, P = self.Rappels;
+  const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons, P = self.Rappels, E = self.Echange;
   const stockage = self.Stockage.stockageLocal("babytracker-multi");
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
@@ -1767,7 +1767,8 @@
     const [principal, second] = texte(e);
     return el("button", { type: "button", className: "ligne", onclick: () => corriger(e) },
       el("time", {}, heure(e.debut)), badge(enfant),
-      el("div", {}, el("strong", {}, principal), el("div", { className: "doux" }, [enfant.prenom, second, e.note].filter(Boolean).join(" · "))));
+      el("div", {}, el("strong", {}, principal), el("div", { className: "doux" }, [enfant.prenom, second, e.note].filter(Boolean).join(" · ")),
+        e.ecartee && el("div", { className: "doux" }, "Autre version notée sur un autre téléphone : " + (e.ecartee.suivi.supprimeLe ? "supprimé" : quandCourt(e.ecartee) + ", " + enUneLigne(e.ecartee)))));
   }
 
   /* Dans la fiche d'un enfant : une seule ligne par saisie, coupée si elle est trop longue. Le détail s'ouvre au toucher. */
@@ -2336,6 +2337,9 @@
         el("section", { className: "bloc" }, el("h2", {}, "Choisir ce que tu suis"),
           el("p", {}, "Dans les réglages, « Ce que tu suis » retire un thème entier, comme Loisir, ou une partie d'un thème, comme le rot ou les ongles. Les boutons, les logos et les pages qui en parlent disparaissent."),
           el("p", {}, "Ce qui est déjà noté n'est pas effacé : tout revient si tu remets le thème. Les sauvegardes contiennent toujours tout. Ce choix ne vaut que pour cet appareil.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Plusieurs téléphones"),
+          el("p", {}, "Dans les réglages, « Échanger avec un autre téléphone » met en commun ce qui est noté sur deux téléphones. L'un montre un code, l'autre le scanne, puis on inverse. Il faut le refaire de temps en temps, par exemple quand on se relaie."),
+          el("p", {}, "Tout s'additionne. Si la même saisie a été changée des deux côtés, le changement le plus récent est gardé et l'autre reste visible. Une saisie supprimée ne revient pas. Si deux personnes ont noté le même biberon, l'app te le demande.")),
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
           el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter."),
@@ -2352,7 +2356,7 @@
           explique(el("span", { className: "trait-maintenant" }), "Ligne horizontale", "Dans la vue Jour, c'est l'heure qu'il est.")),
         el("section", { className: "bloc" }, el("h2", {}, "À propos de l'app"),
           el("p", {}, "BabyTracker Multi aide à noter les repas, les couches, le sommeil et les soins de plusieurs bébés."),
-          el("p", {}, "Tout ce que tu notes reste sur cet appareil. Rien n'est envoyé sur Internet. Si l'appareil est perdu, seule une sauvegarde permet de tout retrouver."),
+          el("p", {}, "Tout ce que tu notes reste sur cet appareil. Rien n'est envoyé sur Internet. Si l'appareil est perdu, on retrouve tout avec une sauvegarde, ou avec un autre téléphone qui a fait un échange."),
           el("p", {}, "L'app ne donne pas d'avis médical. En cas de doute sur la santé d'un bébé, demande à un professionnel de santé. « Non noté » ne veut pas dire « non fait ».")))];
   }
 
@@ -2365,6 +2369,7 @@
         bouton("Aide : que veut dire chaque logo ?", ouvrirAide),
         blocInstaller(false),
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
+        blocEchange(),
         blocThemes(false),
         blocAmbiance(),
         blocSons(),
@@ -2375,6 +2380,10 @@
           ferme && bouton("Entrer le code", () => enAdmin(afficher), "principal")),
         ...(acces && !ferme ? blocsAdmin() : []))];
   }
+
+  const blocEchange = () => el("section", { className: "bloc" }, el("h2", {}, "Autres téléphones"),
+    el("p", { className: "doux" }, "Mets en commun ce qui est noté sur deux téléphones, avec un code à scanner. Aucun compte, aucune connexion Internet."),
+    bouton("Échanger avec un autre téléphone", () => ouvrirEchange(), "principal"));
 
   /* Habitudes : rangées dans la fiche de chaque enfant, affichées ici une seule fois avec les prénoms. */
   const habitudesDe = (enfant) => enfant.habitudes || [];
@@ -2456,6 +2465,7 @@
       el("p", {}, "Suis les repas, les couches, le sommeil et bien d'autres choses pour plusieurs bébés à la fois. Tout reste sur cet appareil."),
       !doc.enfants.length && blocThemes(true),
       libre && bouton("Ajouter un enfant", () => ouvrirEnfant(), "principal"),
+      libre && !doc.enfants.length && bouton("Rejoindre un autre téléphone", () => ouvrirEchange(true)),
       libre && bouton("Restaurer une sauvegarde", importer),
       I.appareil === "iphone" && I.ouverteEnApp() && el("p", {}, "Tu avais déjà noté des enfants dans Safari ? Ils n'ont pas disparu, mais l'app installée ne les voit pas. Dans Safari, ouvre Réglages et touche « Faire une sauvegarde ». Reviens ensuite ici pour la restaurer."),
       blocInstaller(true),
@@ -2521,24 +2531,35 @@
       const erreur = R.erreurDocument(recu);
       if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
 
-      if (recu.espace.id === doc.espace.id && R.supprimesDans(doc, recu).length) return ouvrirRetour(recu);
-      if (recu.espace.id === doc.espace.id) {
-        const { changements, bilan } = R.fusionner(doc, recu);
-        await appliquer(changements);
-        annoncer(texteBilan(bilan));
-        return;
-      }
-      if (doc.enfants.length && !confirm("Cette sauvegarde vient d'un autre appareil. Elle va REMPLACER définitivement toutes les données présentes ici. Continuer ?")) return;
+      if (R.memeFamille(doc, recu) && R.supprimesDans(doc, recu).length) return ouvrirRetour(recu);
+      if (R.memeFamille(doc, recu)) return reunirFichier(recu);
+      if (!doc.enfants.length) return remplacerTout(recu);
+      ouvrirEchange();
+      etapeEchange("Cette sauvegarde vient d'un autre suivi", el("div", { className: "pile" },
+        el("p", {}, "« Réunir » garde tout ce qui est noté ici et y ajoute la sauvegarde."),
+        el("p", {}, "« Remplacer » EFFACE définitivement tout ce qui est noté ici, puis met la sauvegarde à la place."),
+        el("p", {}, "Aucun des deux ne se défait : en cas de doute, fais d'abord une sauvegarde de ce téléphone.")),
+        ["Remplacer", async () => { if (confirm("Effacer définitivement toutes les données présentes ici et les REMPLACER par la sauvegarde ?")) { await remplacerTout(recu); feuille.close(); } }, "danger"],
+        ["Réunir", () => reunirFichier(recu), "principal"]);
+    }));
+    document.body.append(entree);
+    entree.click();
+  }
+  /* Un fichier suit le même chemin qu'un échange par codes, avec les mêmes questions. */
+  async function reunirFichier(recu) {
+    const r = R.fusionner(doc, recu), erreur = R.erreurDocument(r.doc);
+    if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
+    if (!echange) ouvrirEchange();
+    await integrer(r, { distincts: [], resume: null }, false);
+  }
+  async function remplacerTout(recu) {
       const appareil = { id: R.nouvelId("app"), nom: "Cet appareil" };
       recu.appareils.push(appareil);
-            const m = { personneId: (R.admins(recu)[0] || recu.personnes[0]).id, appareilId: appareil.id, derniereSauvegarde: R.versIso(new Date()), verrou: codeAdmin(), caches: caches() };
+      const m = { personneId: (R.admins(recu)[0] || recu.personnes[0]).id, appareilId: appareil.id, derniereSauvegarde: R.versIso(new Date()), verrou: codeAdmin(), caches: caches() };
       await stockage.remplacer(recu, m);
       doc = recu; meta = m; vue = "accueil"; ecartes.clear();
       afficher();
       annoncer("Sauvegarde restaurée.");
-    }));
-    document.body.append(entree);
-    entree.click();
   }
 
   function toutEffacer() {
@@ -2550,6 +2571,226 @@
       afficher();
       annoncer("Toutes les données sont effacées.");
     });
+  }
+
+  /* ---------- Échange avec un autre téléphone ---------- */
+
+  /* Une image par code, en boucle. Assez lent pour que l'autre téléphone lise chaque code. */
+  const PAUSE_CODE = 220;
+  let echange = null; /* l'échange ouvert : dernier paquet reçu, et arrêt de l'image ou de la caméra en cours */
+
+  const distincts = () => Array.isArray(meta.distincts) ? meta.distincts : [];
+  const pasPareils = (cles) => appliquer([], Object.assign({}, meta, { distincts: [...new Set([...distincts(), ...cles])].slice(-500) }));
+
+  function etapeEchange(titre, contenu, ...boutons) {
+    echange.arreter();
+    const erreur = el("p", { className: "erreur", role: "alert", hidden: true });
+    const faire = (action) => async () => { erreur.hidden = true; try { await action(); } catch (e) { erreur.textContent = e.message; erreur.hidden = false; } };
+    feuille.replaceChildren(el("form", { noValidate: true, onsubmit: (ev) => ev.preventDefault() },
+      el("h1", { id: "feuille-titre", tabIndex: -1, autofocus: true }, titre), contenu,
+      el("div", { className: "pied" }, erreur, el("div", { className: "rang" }, bouton("Fermer", () => feuille.close()), boutons.filter(Boolean).map(([t, action, classe]) => bouton(t, faire(action), classe))))));
+    if (!feuille.open) feuille.showModal();
+    feuille.scrollTop = 0;
+  }
+  function ouvrirEchange(scannerDabord) {
+    if (feuille.open) feuille.close();
+    const e = echange = { recu: null, stop: null, arreter() { if (this.stop) this.stop(); this.stop = null; } };
+    if (scannerDabord) scannerCode(); else debutEchange();
+    feuille.addEventListener("close", () => { e.arreter(); if (echange === e) echange = null; afficher(); }, { once: true });
+  }
+  const sansCode = () => !E.compressible() && el("p", { className: "erreur" }, "Ce téléphone est trop ancien pour les codes. Utilise un fichier de sauvegarde.");
+  function debutEchange() {
+    etapeEchange("Échanger avec un autre téléphone", el("div", { className: "pile" },
+      el("p", {}, "Mets les deux téléphones côte à côte. L'un montre un code, l'autre le scanne, puis on inverse. Aucun compte, aucune connexion Internet."),
+      sansCode() || [bouton("Montrer mon code", montrerCode, "principal"), bouton("Scanner l'autre téléphone", scannerCode)],
+      el("p", { className: "doux" }, "Nouveau téléphone ? Ouvre l'app dessus et touche « Rejoindre un autre téléphone », puis montre-lui ce code."),
+      el("p", { className: "doux" }, "À distance, ou pour les photos : fais une sauvegarde dans les réglages, envoie le fichier, puis restaure-le sur l'autre téléphone. L'app réunit les deux suivis de la même façon."),
+      el("p", { className: "doux" }, "Ces codes contiennent des données de santé non chiffrées : ne les montre qu'à une personne de confiance, et ne les prends pas en photo.")));
+  }
+
+  /* L'écran ne doit pas s'éteindre pendant la lecture. Sans cette fonction, rien d'autre ne change. */
+  async function garderAllume(e) {
+    try { const v = await navigator.wakeLock.request("screen"); const avant = e.stop; e.stop = () => { if (avant) avant(); v.release().catch(() => {}); }; } catch (x) { /* facultatif */ }
+  }
+  async function montrerCode(bilan) {
+    const e = echange, avant = e.recu;
+    const codes = E.cadres(await E.serrer(E.paquet(doc, meta, avant, new Date(), M.VERSION, distincts())));
+    if (echange !== e) return;
+    const toile = el("canvas", { className: "code-qr", role: "img", "aria-label": "Code à scanner avec l'autre téléphone" });
+    const dessiner = (texte) => {
+      const q = qrcode(0, "L"); q.addData(texte, "Alphanumeric"); q.make();
+      const n = q.getModuleCount(), pas = 8, marge = 4;
+      toile.width = toile.height = (n + 2 * marge) * pas;
+      const c = toile.getContext("2d");
+      c.fillStyle = "#fff"; c.fillRect(0, 0, toile.width, toile.height);
+      c.fillStyle = "#000";
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) c.fillRect((x + marge) * pas, (y + marge) * pas, pas, pas);
+    };
+    const secondes = Math.ceil(codes.length * PAUSE_CODE / 1000 * 1.5);
+    etapeEchange(avant ? "À ton tour de montrer" : "Montre ce code", el("div", { className: "pile" },
+      typeof bilan === "string" && el("p", { role: "status" }, bilan),
+      toile,
+      el("p", {}, avant ? "Sur l'autre téléphone, touche « Scanner son code »." : "Sur l'autre téléphone, ouvre l'échange et touche « Scanner l'autre téléphone »."),
+      codes.length > 1 && el("p", { className: "doux" }, "Le code change sans arrêt, c'est normal : " + codes.length + " images à lire, " + (secondes < 5 ? "" : "environ ") + (secondes < 5 ? "quelques secondes" : secondes < 60 ? secondes + " secondes" : Math.ceil(secondes / 60) + " minutes") + "."),
+      codes.length > 300 && el("p", {}, "C'est long. Un fichier de sauvegarde sera plus rapide pour cette première fois."),
+      el("p", { className: "doux" }, "Si l'autre téléphone dit « Terminé », ferme cette page. Sinon, scanne le code qu'il affiche ensuite.")),
+      ["Scanner son code", scannerCode, "principal"]);
+    let i = 0;
+    dessiner(codes[0]);
+    if (codes.length > 1) { const m = setInterval(() => { i = (i + 1) % codes.length; dessiner(codes[i]); }, PAUSE_CODE); e.stop = () => clearInterval(m); }
+    garderAllume(e);
+  }
+
+  async function scannerCode() {
+    const e = echange, video = el("video", { muted: true, playsInline: true, autoplay: true, className: "camera" });
+    const etat = el("p", { role: "status" }, "Ouverture de la caméra…"), avance = el("progress", { max: 1, value: 0, "aria-label": "Lecture" });
+    etapeEchange("Scanne l'autre téléphone", el("div", { className: "pile" }, video, avance, etat), ["Montrer mon code", montrerCode]);
+    const dire = (t) => { etat.textContent = t; };
+    if (sansCode()) return dire(sansCode().textContent);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return dire("La caméra n'est pas disponible ici. Utilise un fichier de sauvegarde.");
+    let flux, actif = true;
+    const stop = e.stop = () => { actif = false; if (flux) flux.getTracks().forEach((t) => t.stop()); };
+    try {
+      flux = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+      if (!actif) return stop();
+      video.srcObject = flux;
+      await video.play();
+    } catch (x) {
+      console.error(x);
+      if (actif) dire(x.name === "NotAllowedError" ? "L'app n'a pas accès à la caméra. Autorise-la, puis recommence. Si le téléphone ne demande plus rien, l'autorisation se change dans ses réglages." : "La caméra ne s'ouvre pas. Ferme les autres apps qui l'utilisent, puis recommence.");
+      return;
+    }
+    garderAllume(e);
+    dire("Place le code de l'autre téléphone dans le cadre.");
+    const lecteur = E.lecteur(), toile = document.createElement("canvas"), c = toile.getContext("2d", { willReadFrequently: true });
+    /* Seul le carré central est lu : c'est aussi ce que montre l'écran. */
+    const lire = async () => {
+      if (!actif) return;
+      const cote = Math.min(video.videoWidth, video.videoHeight), t = Math.min(cote, 720);
+      if (t) {
+        toile.width = toile.height = t;
+        c.drawImage(video, (video.videoWidth - cote) / 2, (video.videoHeight - cote) / 2, cote, cote, 0, 0, t, t);
+        const lu = jsQR(c.getImageData(0, 0, t, t).data, t, t, { inversionAttempts: "dontInvert" });
+        const r = lu && lu.data && lecteur.ajouter(lu.data);
+        if (r) {
+          avance.max = r.total; avance.value = r.lus;
+          dire(r.fini ? "Lu. Un instant…" : r.lus + " sur " + r.total + ". Garde le téléphone immobile.");
+          if (r.fini) {
+            e.arreter();
+            try { return await recevoirPaquet(await E.ouvrir(lecteur.octets())); }
+            catch (x) { console.error(x); if (echange === e) etapeEchange("Échange interrompu", el("p", {}, x instanceof SyntaxError || x instanceof TypeError ? "La lecture a échoué. Recommence." : x.message), ["Scanner à nouveau", scannerCode, "principal"]); return; }
+          }
+        } else if (lu && lu.data && !lu.data.startsWith("BT1:")) dire("Ce n'est pas un code de l'app.");
+      }
+      setTimeout(lire, 20);
+    };
+    lire();
+  }
+
+  async function recevoirPaquet(recu) {
+    const r = E.recevoir(doc, meta, recu, M.VERSION), lien = E.lien(doc, recu);
+    const suite = async () => { echange.recu = recu; await integrer(r, recu, lien === "vide"); };
+    if (lien !== "autre") return suite();
+    const noms = (l) => new Intl.ListFormat("fr").format(l.map((x) => x.prenom)) || "aucun enfant";
+    etapeEchange("Réunir deux suivis ?", el("div", { className: "pile" },
+      el("p", {}, "Ces deux téléphones ont chacun commencé leur propre suivi."),
+      el("p", {}, "Ici : " + noms(doc.enfants) + ". Là-bas : " + noms(recu.doc.enfants) + "."),
+      el("p", {}, "Les réunir garde tout ce qui est noté des deux côtés. Cela ne se défait pas : en cas de doute, fais d'abord une sauvegarde.")),
+      ["Réunir", suite, "principal"]);
+  }
+
+  /* Écrit d'abord sur l'appareil. Les questions viennent après : rien de reçu ne peut donc se perdre. */
+  async function integrer(r, recu, rejoint) {
+    const avant = doc, reunis = new Map((r.doc.espace.reunis || []).map((x) => [x.de, x.vers]));
+    let moi = meta.personneId;
+    for (let i = 0; reunis.has(moi) && i <= reunis.size; i++) moi = reunis.get(moi);
+    const m = Object.assign({}, meta, { personneId: moi, distincts: [...new Set([...distincts(), ...(recu.distincts || []).filter((x) => typeof x === "string")])].slice(-500) });
+    await garderTout(r.doc, m);
+    const suite = async () => {
+      for (const c of ["enfants", "personnes"]) {
+        const paire = E.memesFiches(doc, c, distincts())[0];
+        if (paire) return demanderFiche(c, paire, suite);
+      }
+      const doubles = E.doublons(avant, doc, r.nouveaux, distincts());
+      if (doubles.length) return demanderDoublons(doubles, () => finEchange(r, recu));
+      return finEchange(r, recu);
+    };
+    return rejoint ? demanderQui(suite) : suite();
+  }
+  async function garderTout(nouveau, m) {
+    try { await stockage.remplacer(nouveau, m); } catch (e) { console.error(e); throw new Error("L'enregistrement a échoué : rien n'a changé. Vérifie l'espace libre du téléphone, puis réessaie."); }
+    doc = nouveau; meta = m;
+    afficher();
+  }
+
+  function demanderQui(suite) {
+    const nom = el("input", { type: "text", maxLength: 40, autocomplete: "off", placeholder: "Par exemple : Mamy" });
+    const libre = champ("Ton nom", nom);
+    const qui = choix("Qui utilise ce téléphone ?", [...responsables().map((p) => [p.id, nomComplet(p)]), ["", "Quelqu'un d'autre"]], null, () => { libre.hidden = !!qui.lire(); });
+    libre.hidden = true;
+    etapeEchange("Bienvenue dans la famille", el("div", { className: "pile" }, qui.noeud, libre), ["Continuer", async () => {
+      if (!qui.noeud.querySelector("input:checked")) throw new Error("Choisis une personne.");
+      if (qui.lire()) await appliquer([], Object.assign({}, meta, { personneId: qui.lire() }));
+      else {
+        if (!nom.value.trim()) throw new Error("Écris ton nom.");
+        const id = R.nouvelId("per"), m = Object.assign({}, meta, { personneId: id });
+        await appliquer([{ collection: "personnes", objet: Object.assign(R.nouvelleResponsable(id, 1, m, new Date()), { nom: nom.value.trim() }) },
+          { collection: "acces", objet: { id: R.nouvelId("acc"), personneId: id, role: "edition", portee: "tout", fratrieIds: [], suivi: R.suiviNeuf(m, new Date()) } }], m);
+      }
+      await suite();
+    }, "principal"]);
+  }
+
+  function demanderFiche(collection, [a, b], suite) {
+    const enfant = collection === "enfants", nom = a.prenom || a.nom;
+    etapeEchange(nom + " existe deux fois", el("p", {}, enfant ? "Les deux téléphones ont chacun une fiche « " + nom + " ». Est-ce le même enfant ? Si oui, tout son historique est réuni. Cela ne se défait pas."
+      : "Les deux téléphones ont chacun un responsable « " + nom + " ». Est-ce la même personne ?"),
+      ["Non, deux différents", async () => { await pasPareils([E.cleDe(a, b)]); await suite(); }],
+      [enfant ? "Oui, le même" : "Oui, la même", async () => {
+        const n = R.reunir(doc, collection, a, b, meta, new Date()), garde = n[collection].find((o) => o.id === a.id || o.id === b.id);
+        await garderTout(n, [a.id, b.id].includes(meta.personneId) ? Object.assign({}, meta, { personneId: garde.id }) : meta);
+        await suite();
+      }, "principal"]);
+  }
+
+  const quandCourt = (e) => new Date(e.debut).toLocaleString("fr-BE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const enUneLigne = (e) => texte(e).filter(Boolean).join(", ") + (e.note ? " · " + e.note : "");
+  function demanderDoublons(paires, suite) {
+    const questions = paires.map(([a, b]) => ({ a, b, c: choix(enfantDe(a.enfantId).prenom, [["a", "Garder : " + quandCourt(a) + ", " + enUneLigne(a) + " (ce téléphone)"], ["b", "Garder : " + quandCourt(b) + ", " + enUneLigne(b) + " (l'autre téléphone)"], ["deux", "Ce sont deux choses différentes : garder les deux"]], null) }));
+    etapeEchange("Noté deux fois ?", el("div", { className: "pile questions" },
+      el("p", {}, "Ces saisies se ressemblent et viennent de deux téléphones. Si c'est la même chose, notée par deux personnes, garde-en une seule : sinon, elle compterait deux fois."), questions.map((q) => el("section", { className: "bloc" }, q.c.noeud))), ["Continuer", async () => {
+      if (questions.some((q) => !q.c.lire())) throw new Error("Réponds à chaque question.");
+      const le = R.versIso(new Date()), retirer = (e) => reviser(courant(e), { supprimeLe: le });
+      await pasPareils(questions.filter((q) => q.c.lire() === "deux").map((q) => E.cleDe(q.a, q.b)));
+      await changer(questions.filter((q) => q.c.lire() !== "deux").map((q) => retirer(q.c.lire() === "a" ? q.b : q.a)));
+      await suite();
+    }, "principal"]);
+  }
+
+  function finEchange(r, recu) {
+    const { ajoutes, misAJour } = r.bilan, pluriel = (n, un, plusieurs) => n + " " + (n > 1 ? plusieurs : un);
+    const bilan = ajoutes || misAJour || r.enConflit.length ? "Reçu : " + [ajoutes && pluriel(ajoutes, "ajout", "ajouts"), misAJour && pluriel(misAJour, "changement", "changements"), r.enConflit.length && pluriel(r.enConflit.length, "différence", "différences")].filter(Boolean).join(", ") + "." : r.changements.length ? "Reçu : les fiches à jour." : "Rien de nouveau à recevoir.";
+    const conflits = r.enConflit.map((id) => doc.evenements.find((e) => e.id === id)).filter((e) => e && e.ecartee);
+    const h = recu.le ? E.decalage(recu, new Date()) : 0, sansPhoto = doc.enfants.filter((e) => e.photoEnAttente);
+    const etatDe = (e) => e.suivi.supprimeLe ? "supprimé" : quandCourt(e) + ", " + enUneLigne(e);
+    const remarques = [
+      conflits.length > 0 && el("p", {}, "Ces saisies ont été changées sur les deux téléphones. L'app garde une suppression, sinon le changement le plus récent. Tu peux prendre l'autre version."),
+      ...conflits.map((e) => {
+        const bloc = el("section", { className: "bloc" }, el("strong", {}, enfantDe(e.enfantId).prenom), el("p", {}, "Gardé : " + etatDe(e)), el("p", {}, "Autre version : " + etatDe(e.ecartee)),
+          bouton("Prendre l'autre version", () => essayer(async () => {
+            await changer([reviser(courant(e), Object.assign(retour(e.ecartee), { supprimeLe: e.ecartee.suivi.supprimeLe }))]);
+            bloc.replaceChildren(el("p", { role: "status" }, "✓ L'autre version est reprise : " + etatDe(courant(e)) + "."));
+          })));
+        return bloc;
+      }),
+      h !== 0 && Math.abs(h) < 1440 && el("p", {}, "⚠ L'heure des deux téléphones semble différer d'environ " + R.duree(Math.abs(h) * 60000) + ". Vérifie-la dans leurs réglages : sinon, des saisies seront mal placées."),
+      (r.supprimesAilleurs || []).length > 0 && el("p", {}, new Intl.ListFormat("fr").format(r.supprimesAilleurs.map((e) => e.prenom)) + " : supprimé définitivement sur l'autre téléphone, mais gardé ici. Tu peux aussi le supprimer dans les réglages."),
+      sansPhoto.length > 0 && el("p", { className: "doux" }, "Une photo récente de " + new Intl.ListFormat("fr").format(sansPhoto.map((e) => e.prenom)) + " n'a pas suivi : les codes ne transportent pas les photos. Un fichier de sauvegarde le fait.")
+    ].filter(Boolean);
+    if (!recu.resume) return etapeEchange("Les deux suivis sont réunis", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), el("p", { className: "doux" }, "L'autre téléphone n'a pas encore ce qui est noté ici. Envoie-lui une sauvegarde de ce téléphone, ou échangez par code."), remarques));
+    if (E.pareils(doc, recu)) return etapeEchange("Terminé", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ Les deux téléphones ont les mêmes données. " + bilan), el("p", {}, "Tu peux fermer cette page sur les deux."), remarques));
+    if (!remarques.length) return montrerCode("✓ " + bilan);
+    etapeEchange("Encore une étape", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), remarques), ["Montrer mon code", () => montrerCode(), "principal"]);
   }
 
   /* ---------- Démarrage ---------- */

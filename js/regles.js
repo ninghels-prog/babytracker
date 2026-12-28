@@ -238,15 +238,23 @@
     return { auteurId: meta.personneId, appareilId: meta.appareilId, revision: 1, creeLe: versIso(maintenant), modifieLe: versIso(maintenant), supprimeLe: null };
   }
 
+  /* Combien de fois chaque appareil a changé l'objet. C'est ce qui distingue « modifié après » de « modifié en parallèle »,
+     sans se fier à l'heure des téléphones. Avant 0.36.0 ce compte n'existait pas : la révision vaut alors pour un appareil inconnu. */
+  const comptes = (o) => o.suivi.versions || { "": o.suivi.revision };
+
   /* Nouvelle version d'un objet : la révision augmente toujours, même pour une annulation. */
   function reviser(actuel, changements, meta, maintenant) {
     const suivi = Object.assign({}, actuel.suivi, {
       auteurId: meta.personneId, appareilId: meta.appareilId,
-      revision: actuel.suivi.revision + 1, modifieLe: versIso(maintenant)
+      revision: actuel.suivi.revision + 1, modifieLe: versIso(maintenant),
+      versions: Object.assign({}, comptes(actuel), { [meta.appareilId]: (comptes(actuel)[meta.appareilId] || 0) + 1 })
     });
     if ("supprimeLe" in changements) suivi.supprimeLe = changements.supprimeLe;
     const suite = Object.assign({}, actuel, changements, { suivi });
     delete suite.supprimeLe;
+    /* Corriger une saisie règle la différence qu'un échange avait laissée. */
+    delete suite.ecartee;
+    if ("photo" in changements && changements.photo !== actuel.photo) delete suite.photoEnAttente;
     return suite;
   }
 
@@ -520,7 +528,11 @@
     if (!doc.personnes.length) return non;
     const t = doc.espace.supprimes;
     if (t !== undefined && (!Array.isArray(t) || t.some((x) => !x || typeof x.enfantId !== "string" || !dateValide(x.le)))) return non;
-    const suiviOk = (s) => s && Number.isInteger(s.revision) && s.revision > 0 && dateValide(s.modifieLe) &&
+    const { reunis, anciens } = doc.espace;
+    if (reunis !== undefined && (!Array.isArray(reunis) || reunis.some((x) => !x || typeof x.de !== "string" || typeof x.vers !== "string"))) return non;
+    if (anciens !== undefined && (!Array.isArray(anciens) || anciens.some((x) => typeof x !== "string"))) return non;
+    const versionsOk = (v) => v === undefined || v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((n) => Number.isInteger(n) && n > 0);
+    const suiviOk = (s) => s && Number.isInteger(s.revision) && s.revision > 0 && dateValide(s.modifieLe) && versionsOk(s.versions) &&
       (s.supprimeLe === null || dateValide(s.supprimeLe));
     const ids = new Set(doc.enfants.map((e) => e.id));
     for (const e of doc.enfants) {
@@ -538,19 +550,18 @@
     }
     for (const e of doc.evenements) {
       if (!ids.has(e.enfantId) || !suiviOk(e.suivi) || erreurEvenement(e)) return non;
+      if (e.ecartee !== undefined && (!e.ecartee || erreurEvenement(e.ecartee) || !dateValide((e.ecartee.suivi || {}).modifieLe))) return non;
     }
     return null;
   }
 
-  /* Comparaison qui ignore l'ordre des clés. */
+  /* Comparaison qui ignore l'ordre des clés, et les champs « undefined » : ils disparaissent dans un fichier ou un code. */
   function stable(v) {
     if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
-    if (v && typeof v === "object") return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
+    if (v && typeof v === "object") return "{" + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
     return JSON.stringify(v);
   }
 
-  /* Fusion d'une sauvegarde du même espace : la révision la plus haute gagne.
-     À révision égale et contenu différent, on garde la version locale et on le signale. */
   /* Le document sans un enfant : ni sa fiche, ni ses saisies, ni ce qui n'était prévu que pour lui.
      Un soin partagé reste pour les autres ; « ajuster » reçoit sa fiche déjà nettoyée. */
   function sansEnfant(doc, enfantId, ajuster) {
@@ -606,26 +617,108 @@
     return { doc: avecTraces(Object.assign({}, r.doc, { soins }), traces(doc).filter((t) => !reviennent.includes(t.enfantId))), bilan: r.bilan };
   }
 
-  function fusionner(local, recu) {
+  /* « avant » : a est connu de b, et b l'a changé depuis. « parallele » : chacun a changé l'objet sans voir l'autre. */
+  function relation(a, b) {
+    const x = comptes(a), y = comptes(b), cles = [...new Set([...Object.keys(x), ...Object.keys(y)])];
+    const plus = cles.some((c) => (x[c] || 0) > (y[c] || 0)), moins = cles.some((c) => (x[c] || 0) < (y[c] || 0));
+    return plus && moins ? "parallele" : plus ? "apres" : moins ? "avant" : "egal";
+  }
+
+  /* Deux versions changées en parallèle. Le résultat ne dépend pas du téléphone qui fait le calcul : les deux arrivent au même.
+     Une suppression l'emporte, sinon la modification la plus récente. L'autre version d'une saisie est gardée dans « ecartee ». */
+  function reunirVersions(a, b, collection) {
+    const nue = (o) => { const n = Object.assign({}, o, { suivi: Object.assign({}, o.suivi) }); delete n.ecartee; delete n.suivi.versions; delete n.suivi.revision; return n; };
+    const rang = (o) => [o.suivi.supprimeLe ? 1 : 0, Date.parse(o.suivi.modifieLe), stable(o)];
+    const ordre = (m, n) => { const x = rang(m), y = rang(n), i = [0, 1, 2].find((k) => x[k] !== y[k]); return i === undefined ? 0 : x[i] > y[i] ? -1 : 1; };
+    const candidats = [a, b, a.ecartee, b.ecartee].filter(Boolean).map(nue).sort(ordre).filter((o, i, l) => !i || stable(o) !== stable(l[i - 1]));
+    const versions = Object.assign({}, comptes(a));
+    for (const [c, n] of Object.entries(comptes(b))) versions[c] = Math.max(versions[c] || 0, n);
+    const gagnant = Object.assign({}, candidats[0]);
+    gagnant.suivi = Object.assign({}, gagnant.suivi, { revision: Math.max(a.suivi.revision, b.suivi.revision), versions });
+    const contenu = (o) => stable([o.debut, o.fin, o.details, o.note, o.enfantId, !!o.suivi.supprimeLe]);
+    const autre = candidats.find((o) => contenu(o) !== contenu(candidats[0]));
+    if (collection === "evenements") { if (autre) gagnant.ecartee = autre; }
+    /* Une fiche : ce que la version gardée ne dit pas est repris de l'autre, par exemple une date de naissance. */
+    else for (const o of candidats.slice(1)) for (const [c, v] of Object.entries(o)) if (gagnant[c] === undefined || gagnant[c] === null) gagnant[c] = v;
+    return gagnant;
+  }
+
+  /* L'objet à garder entre le local et le reçu. */
+  function choisir(ici, o, collection) {
+    if (stable(ici) === stable(o)) return ici;
+    if (!o.suivi && !ici.suivi) return stable(o) > stable(ici) ? o : ici;
+    if (!o.suivi || !ici.suivi) return o.suivi ? o : ici;
+    const r = relation(ici, o);
+    /* La photo ne passe pas par les QR codes : un fichier apporte ensuite celle qui manquait. */
+    if (r === "egal" && (ici.photoEnAttente || o.photoEnAttente)) return ici.photoEnAttente && !o.photoEnAttente ? o : ici;
+    return r === "avant" ? o : r === "apres" ? ici : reunirVersions(ici, o, collection);
+  }
+
+  /* Le même enfant, ou la même personne, avait été créé sur deux téléphones : « reunis » dit quelle fiche remplace l'autre.
+     Une saisie arrivée plus tard d'un troisième téléphone retrouve ainsi la bonne fiche. */
+  function appliquerReunis(doc, connus) {
+    const vers = new Map((doc.espace.reunis || []).map((x) => [x.de, x.vers]));
+    if (!vers.size) return doc;
+    const la = new Set([...(connus || doc).enfants, ...(connus || doc).personnes].map((o) => o.id));
+    const but = (id) => { let n = id; for (let i = 0; vers.has(n) && i <= vers.size; i++) n = vers.get(n); return la.has(n) ? n : id; };
+    const sans = (l) => l.filter((o) => but(o.id) === o.id);
+    const porter = (cle) => (o) => o[cle] && but(o[cle]) !== o[cle] ? Object.assign({}, o, { [cle]: but(o[cle]) }) : o;
+    return Object.assign({}, doc, { enfants: sans(doc.enfants), personnes: sans(doc.personnes), acces: doc.acces.map(porter("personneId")), evenements: doc.evenements.map(porter("enfantId")),
+      soins: doc.soins.map(porter("enfantId")).map((s) => !(s.prevus || []).some((p) => but(p.enfantId) !== p.enfantId) ? s
+        : Object.assign({}, s, { prevus: s.prevus.map(porter("enfantId")).filter((p, i, l) => l.findIndex((q) => q.enfantId === p.enfantId) === i) })) });
+  }
+  /* Garde la fiche la plus ancienne : deux téléphones qui répondent chacun de leur côté font le même choix. */
+  function reunir(doc, collection, a, b, meta, maintenant) {
+    const [garde, autre] = [a, b].sort((x, y) => Date.parse(x.suivi.creeLe || 0) - Date.parse(y.suivi.creeLe || 0) || (x.id < y.id ? -1 : 1));
+    const manque = {};
+    for (const [c, v] of Object.entries(autre)) if (!["id", "suivi", "photoEnAttente"].includes(c) && (garde[c] === undefined || garde[c] === null) && v !== null && v !== undefined) manque[c] = v;
+    return appliquerReunis(Object.assign({}, doc, {
+      [collection]: doc[collection].map((o) => o.id === garde.id && Object.keys(manque).length ? reviser(o, manque, meta, maintenant) : o),
+      espace: Object.assign({}, doc.espace, { reunis: [...(doc.espace.reunis || []), { de: autre.id, vers: garde.id }] })
+    }));
+  }
+
+  /* Deux suivis viennent de la même famille s'ils ont, ou ont eu, le même espace. */
+  const espacesDe = (doc) => [doc.espace.id, ...(doc.espace.anciens || [])];
+  const memeFamille = (a, b) => espacesDe(a).some((id) => espacesDe(b).includes(id));
+  function reunirEspaces(a, b) {
+    const [e, f] = [a.espace, b.espace].sort((x, y) => Date.parse(x.creeLe) - Date.parse(y.creeLe) || (x.id < y.id ? -1 : 1));
+    const anciens = [...new Set([...espacesDe(a), ...espacesDe(b)])].filter((id) => id !== e.id).sort();
+    const reunis = [...new Map([...(e.reunis || []), ...(f.reunis || [])].map((x) => [x.de + ">" + x.vers, x])).entries()].sort((x, y) => x[0] < y[0] ? -1 : 1).map((x) => x[1]);
+    const espace = Object.assign({}, e, anciens.length && { anciens }, reunis.length && { reunis });
+    delete espace.supprimes;
+    return Object.assign(espace, a.espace.supprimes && { supprimes: a.espace.supprimes });
+  }
+
+  /* Fusion objet par objet. Des saisies différentes s'ajoutent. Pour une même saisie, la version qui connaît l'autre gagne ;
+     si les deux ont changé en parallèle, voir reunirVersions. */
+  function fusionner(ici, la) {
+    const espace = reunirEspaces(ici, la), connus = { enfants: [...ici.enfants, ...la.enfants], personnes: [...ici.personnes, ...la.personnes] };
+    /* Les deux côtés passent d'abord aux mêmes fiches : sinon une saisie déplacée ressemblerait à une correction. */
+    const [local, recu] = [ici, la].map((d) => appliquerReunis(Object.assign({}, d, { espace }), connus));
     const doc = Object.assign({}, local);
     const bilan = { ajoutes: 0, misAJour: 0, conflits: 0 };
-    const changements = [];
+    const changements = [], enConflit = [], nouveaux = [];
     for (const c of COLLECTIONS) {
       const parId = new Map(local[c].map((o) => [o.id, o]));
       for (const o of recu[c]) {
         const ici = parId.get(o.id);
         if (!ici) {
           parId.set(o.id, o); changements.push({ collection: c, objet: o });
-          if (c === "evenements" || c === "enfants") bilan.ajoutes++;
-        } else if (o.suivi) {
-          if (!ici.suivi || o.suivi.revision > ici.suivi.revision) {
-            parId.set(o.id, o); changements.push({ collection: c, objet: o }); bilan.misAJour++;
-          } else if (o.suivi.revision === ici.suivi.revision && stable(o) !== stable(ici)) bilan.conflits++;
+          if (c === "evenements" || c === "enfants") { bilan.ajoutes++; nouveaux.push(o.id); }
+          continue;
         }
+        const garde = choisir(ici, o, c);
+        if (garde === ici) continue;
+        parId.set(o.id, garde);
+        if (stable(garde) === stable(ici)) continue;
+        changements.push({ collection: c, objet: garde });
+        if (garde.ecartee && stable(garde.ecartee) !== stable(ici.ecartee || null) && garde !== o) { bilan.conflits++; enConflit.push(o.id); }
+        else if (o.suivi) bilan.misAJour++;
       }
       doc[c] = Array.from(parId.values());
     }
-    return { doc, changements, bilan };
+    return { doc, changements, bilan, enConflit, nouveaux };
   }
 
   /* Âge en semaines et jours, puis en mois. L'âge corrigé part de la date prévue. */
@@ -644,5 +737,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, stable, sansEnfant, memeFamille, reunir, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
