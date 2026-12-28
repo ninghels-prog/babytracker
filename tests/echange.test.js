@@ -326,3 +326,15 @@ test("une garde : seulement ses heures, ses saisies sont rendues avant tout effa
   await echanger(a, b);
   assert.ok(b.evt(mien)); assert.deepEqual(etat(a), etat(b));
 });
+
+test("une habitude de la famille passe à l'autre téléphone, une habitude gardée ici n'y va pas", async () => {
+  const a = telephone("A"), id = a.enfant("Léa"), b = telephone("B");
+  b.doc = copie(a.doc);
+  a.meta = { ...a.meta, habitudes: [{ apres: null, prevoir: "loisir", moment: "nuit", enfants: [id] }] };
+  a.doc.enfants = a.doc.enfants.map((e) => R.reviser(e, { habitudes: [{ apres: null, prevoir: "repas", moment: "midi" }], plages: { ...R.plagesDe(null), midi: ["11:15", "14:00"] } }, a.meta, T - H));
+  const p = await transmettre(E.paquet(a.doc, a.meta, null, T, V));
+  assert.ok(!JSON.stringify(p).includes('"loisir"'));
+  const recu = E.recevoir(b.doc, b.meta, p, V).doc.enfants.find((e) => e.id === id);
+  assert.deepEqual(recu.habitudes, [{ apres: null, prevoir: "repas", moment: "midi" }]);
+  assert.equal(R.plagesDe(recu).midi[0], "11:15");
+});

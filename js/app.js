@@ -112,7 +112,7 @@
   const changer = (evenements) => appliquer(evenements.map((objet) => ({ collection: "evenements", objet })));
   const reviser = (e, changements) => R.reviser(e, changements, meta, new Date());
   /* Un son sur ce téléphone, si la personne l'a voulu. Les corrections restent muettes. */
-  const sonner = (nouveaux) => S.pour(nouveaux, R.estLaNuit(actifs()[0], new Date()));
+  const sonner = (nouveaux) => S.pour(nouveaux, nuitQuelquePart(new Date()));
   const courant = (e) => doc.evenements.find((x) => x.id === e.id);
 
   /* ---------- Feuille de saisie ---------- */
@@ -1883,13 +1883,17 @@
       enfant && bouton("Supprimer définitivement…", () => ouvrirSuppression(enfant), "danger")),
     async () => {
       const champs = { prenom: prenom.value.trim(), couleur: couleur.lire(), photo: photo.lire(), proprete: proprete.lire() || null, allaite: { oui: true, non: false }[allaite.lire()] ?? null, laitDefaut: laitDefaut.lire() || null, dateNaissance: naissance.value || null, datePrevue: prevue.value || null };
-      /* Un nouvel enfant reprend les heures déjà choisies pour les autres. */
-      const modele = !enfant && actifs().find((e) => e.plages);
-      if (modele) champs.plages = modele.plages;
+      /* Un nouvel enfant reprend ce que les autres ont en commun : leurs habitudes et leurs heures. */
+      if (!enfant && actifs().length) {
+        const [premier, ...autres] = actifs();
+        champs.habitudes = familialesDe(premier).filter((h) => autres.every((e) => familialesDe(e).some((x) => R.memeHabitude(x, h))));
+        champs.plages = memesHeures().find((g) => g.length === actifs().length) ? premier.plages || null : null;
+      }
       if (!champs.prenom) throw new Error("Indique un prénom.");
       const objet = enfant ? reviser(doc.enfants.find((e) => e.id === enfant.id), champs)
         : Object.assign({ id: R.nouvelId("enf"), fratrieId: doc.fratries[0] ? doc.fratries[0].id : null, statut: "actif", ordre: Math.max(0, ...doc.enfants.map((e) => e.ordre || 0)) + 1 }, champs, { suivi: R.suiviNeuf(meta, new Date()) });
-      await appliquer([{ collection: "enfants", objet }]);
+      const surIci = !enfant && habitudesIci().map((h) => actifs().length && actifs().every((e) => h.enfants.includes(e.id)) ? Object.assign({}, h, { enfants: [...h.enfants, objet.id] }) : h);
+      await appliquer([{ collection: "enfants", objet }], surIci && surIci.length ? Object.assign({}, meta, { habitudes: surIci }) : undefined);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     });
   }
@@ -2140,7 +2144,7 @@
   function blocSons() {
     const garder = (nouveau) => { if (!S.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); suivre(); };
     const mode = choix("Quand tu enregistres", S.MODES, S.lire().mode, () => garder({ mode: mode.lire() }));
-    const nuit = coche("Silence pendant la nuit (" + plageLue(R.plagesDe(actifs()[0]).nuit) + ")", S.lire().silenceNuit);
+    const nuit = coche("Silence pendant la nuit (" + [...new Set((actifs().length ? actifs() : [null]).map((e) => plageLue(R.plagesDe(e).nuit)))].join(" ou ") + ")", S.lire().silenceNuit);
     nuit.noeud.addEventListener("change", () => garder({ silenceNuit: nuit.lire() }));
     const lignes = S.NOMS.filter(([cle]) => SON_VU[cle]()).map(([cle, nom]) => {
       const c = coche(nom, S.lire().types.includes(cle));
@@ -2161,9 +2165,10 @@
   /* ---------- Rappels ---------- */
 
   /* Une même habitude pour plusieurs enfants ne fait qu'un rappel. */
-  function regrouper(paires) {
+  function regrouper(paires, parHeure) {
     const par = new Map();
-    for (const [enfant, h] of paires) { const nom = nomHabitude(h); if (!par.has(nom)) par.set(nom, { habitude: h, nom, enfants: [] }); par.get(nom).enfants.push(enfant); }
+    /* Dans l'agenda, des enfants qui n'ont pas les mêmes heures ont chacun leur rappel. */
+    for (const [enfant, h] of paires) { const nom = nomHabitude(h), heure = parHeure ? R.plagesDe(enfant)[h.moment][0] : null, cle = nom + " " + heure; if (!par.has(cle)) par.set(cle, { habitude: h, nom, heure, enfants: [] }); par.get(cle).enfants.push(enfant); }
     return [...par.values()];
   }
   let dejaRappeles = null;
@@ -2178,13 +2183,14 @@
     annoncer("Rappel : " + regrouper(nouveaux).map((g) => g.nom + " (" + g.enfants.map((e) => e.prenom).join(", ") + ")").join(" ; "));
     clearTimeout(minuterie);
     annonce.append(lien("OK", () => { annonce.hidden = true; }));
-    S.rappeler(R.estLaNuit(actifs()[0], maintenant));
+    S.rappeler(nuitQuelquePart(maintenant));
   }
-  const aHeure = () => regrouper(actifs().flatMap((e) => habitudesDe(e).filter((h) => h.moment && habitudeVue(h)).map((h) => [e, h])));
+  const aHeure = () => regrouper(actifs().flatMap((e) => habitudesDe(e).filter((h) => h.moment && habitudeVue(h)).map((h) => [e, h])), true);
   function ouvrirAgenda() {
-    const plages = R.plagesDe(actifs()[0]);
-    const lignes = aHeure().sort((x, y) => plages[x.habitude.moment][0] < plages[y.habitude.moment][0] ? -1 : 1).map((g) => {
-      const c = coche(g.nom, true), quand = el("input", { type: "time", value: plages[g.habitude.moment][0], "aria-label": "Heure : " + g.nom });
+    const groupes = aHeure().sort((x, y) => x.heure < y.heure ? -1 : 1);
+    const lignes = groupes.map((g) => {
+      const nom = g.nom + (groupes.some((x) => x !== g && x.nom === g.nom) ? " (" + g.enfants.map((e) => e.prenom).join(", ") + ")" : "");
+      const c = coche(nom, true), quand = el("input", { type: "time", value: g.heure, "aria-label": "Heure : " + nom });
       return { g, c, quand, noeud: el("div", { className: "son" }, c.noeud, quand) };
     });
     const prenoms = coche("Écrire les prénoms", false);
@@ -2196,7 +2202,7 @@
       const pris = lignes.filter((l) => l.c.lire());
       if (!pris.length) throw new Error("Choisis au moins un rappel.");
       if (pris.some((l) => !l.quand.value)) throw new Error("Indique une heure pour chaque rappel.");
-      const texte = P.agenda(pris.map(({ g, quand }) => ({ cle: [g.habitude.prevoir, g.habitude.apres, g.habitude.moment].filter(Boolean).join("-"), heure: quand.value,
+      const texte = P.agenda(pris.map(({ g, quand }) => ({ cle: [g.habitude.prevoir, g.habitude.apres, g.habitude.moment, groupes.some((x) => x !== g && x.nom === g.nom) && g.heure.replace(":", "")].filter(Boolean).join("-"), heure: quand.value,
         titre: g.nom + (prenoms.lire() ? " : " + g.enfants.map((e) => e.prenom).join(", ") : "") })), Number(jours.lire()) || null, new Date());
       if (await donnerFichier(new File([texte], "rappels-bebes.ics", { type: "text/calendar" }))) annoncer("Ouvre le fichier « rappels-bebes.ics », puis accepte de l'ajouter à ton agenda.");
     });
@@ -2210,7 +2216,7 @@
     return actifs().length > 0 && R.HABITUDES.some(themeVu) && el("section", { className: "bloc" }, el("h2", {}, "Rappels"),
       el("p", { className: "doux" }, "Ils suivent vos habitudes. L'app ne peut pas sonner quand elle est fermée : pour cela, envoie les heures dans l'agenda du téléphone."),
       dans.noeud, son.noeud,
-      aHeure().length ? bouton("Ajouter à l'agenda du téléphone", ouvrirAgenda) : el("p", { className: "doux" }, "Pour l'agenda, ajoute d'abord une habitude avec un moment, par exemple « Repas à midi ». Cela se fait dans « Vos habitudes »" + (peutRegler() ? "." : ", avec un responsable qui a accès aux réglages.")));
+      aHeure().length ? bouton("Ajouter à l'agenda du téléphone", ouvrirAgenda) : el("p", { className: "doux" }, "Pour l'agenda, ajoute d'abord une habitude avec un moment, par exemple « Repas à midi ». Cela se fait dans « Vos habitudes »."));
   }
 
   /* ---------- Ce qu'on suit ---------- */
@@ -2387,7 +2393,8 @@
           el("p", {}, SANS_RESEAU),
           el("p", {}, "Tout s'additionne. Si la même saisie a été changée des deux côtés, le changement le plus récent est gardé et l'autre reste visible. Une saisie supprimée ne revient pas. Si deux personnes ont noté le même biberon, l'app te le demande.")),
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
-          el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
+          el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment, pour tous les enfants ou pour un seul."),
+          el("p", {}, "Une habitude vaut au départ pour tous les enfants et toute la famille : elle passe aux autres téléphones avec l'échange. Tu peux la limiter à un enfant, ou la garder seulement sur ton téléphone."),
           el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter."),
           el("p", {}, "Dans les réglages, « Rappels » peut te prévenir quand l'app est ouverte, ou envoyer ces heures dans l'agenda du téléphone, qui sonnera même si l'app est fermée.")),
         el("section", { className: "bloc" }, el("h2", {}, "Les sons"),
@@ -2425,6 +2432,7 @@
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
           el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut " + (droitsDe(responsable()).noter ? "noter et " : "") + "consulter l'historique.")),
           ferme && bouton("Entrer le code", () => enAdmin(afficher), "principal")),
+        !acces && blocHabitudes(),
         ...(acces && !ferme ? blocsAdmin() : []))];
   }
 
@@ -2459,53 +2467,86 @@
     afficher();
   }
 
-  /* Habitudes : rangées dans la fiche de chaque enfant, affichées ici une seule fois avec les prénoms. */
-  const habitudesDe = (enfant) => enfant.habitudes || [];
-  function changerHabitude(avant, apres, choisis) {
-    const objets = actifs().map((e) => {
-      const autres = habitudesDe(e).filter((h) => !(avant && R.memeHabitude(h, avant)) && !(apres && R.memeHabitude(h, apres)));
-      return reviser(doc.enfants.find((x) => x.id === e.id), { habitudes: apres && choisis.includes(e.id) ? [...autres, apres] : autres });
+  /* Une habitude de la famille est dans la fiche de chaque enfant : elle passe aux autres téléphones avec l'échange.
+     Une habitude gardée ici est dans « meta », avec les enfants concernés : elle ne part ni dans un échange ni dans une sauvegarde. */
+  const familialesDe = (enfant) => enfant.habitudes || [];
+  const habitudesIci = () => Array.isArray(meta.habitudes) ? meta.habitudes : [];
+  const contient = (liste, h) => liste.some((x) => R.memeHabitude(x, h));
+  const habitudesDe = (enfant) => { const f = familialesDe(enfant); return [...f, ...habitudesIci().filter((h) => h.enfants.includes(enfant.id) && !contient(f, h)).map(({ apres, prevoir, moment }) => ({ apres, prevoir, moment }))]; };
+  /* « avant » et « apres » : { h, ici, enfants }. Seules les fiches qui changent sont modifiées, pour ne pas gêner un échange. */
+  function changerHabitude(avant, apres) {
+    const objets = actifs().flatMap((e) => {
+      const f = familialesDe(e), neuf = f.filter((h) => !(avant && !avant.ici && R.memeHabitude(h, avant.h)));
+      if (apres && !apres.ici && apres.enfants.includes(e.id) && !contient(neuf, apres.h)) neuf.push(apres.h);
+      return neuf.length === f.length && neuf.every((h) => contient(f, h)) ? [] : [{ collection: "enfants", objet: reviser(doc.enfants.find((x) => x.id === e.id), { habitudes: neuf }) }];
     });
-    return appliquer(objets.map((objet) => ({ collection: "enfants", objet })));
+    let ici = habitudesIci().filter((h) => !(avant && avant.ici && R.memeHabitude(h, avant.h)));
+    if (apres && apres.ici) {
+      const deja = ici.find((h) => R.memeHabitude(h, apres.h));
+      ici = [...ici.filter((h) => h !== deja), Object.assign({}, apres.h, { enfants: [...new Set([...(deja ? deja.enfants : []), ...apres.enfants])] })];
+    }
+    return appliquer(objets, JSON.stringify(ici) === JSON.stringify(habitudesIci()) ? undefined : Object.assign({}, meta, { habitudes: ici }));
   }
-  function ouvrirHabitude(h) {
+  /* Les enfants qui ont les mêmes heures, ensemble. */
+  const memesHeures = () => { const par = new Map(); for (const e of actifs()) { const c = JSON.stringify(R.plagesDe(e)); par.set(c, [...(par.get(c) || []), e]); } return [...par.values()]; };
+  const nuitQuelquePart = (maintenant) => actifs().some((e) => R.estLaNuit(e, maintenant));
+  const pourLesquels = (liste) => liste.length === actifs().length ? liste.length > 1 ? "tous les enfants" : liste[0].prenom : liste.map((e) => e.prenom).join(", ");
+  const choixEnfants = (coches) => { const qui = actifs().map((e) => ({ id: e.id, c: coche(e.prenom, coches(e)) }));
+    return { noeud: el("div", { role: "group", "aria-label": "Pour quels enfants ?", hidden: qui.length < 2 }, el("span", { className: "doux" }, "Pour quels enfants ?"), qui.map((q) => q.c.noeud)), lire: () => qui.filter((q) => q.c.lire()).map((q) => q.id) }; };
+  /* « avant » : { h, ici, enfants }, ou rien pour une nouvelle habitude. Sans accès aux réglages, on ne crée que des habitudes à soi. */
+  function ouvrirHabitude(avant) {
+    const h = avant && avant.h;
     const mots = R.HABITUDES.filter(themeVu).map((g) => [g, PREVOIR[g]]);
     const prevoir = choix("Prévoir", mots, h ? h.prevoir : mots[0][0]);
     const moment = choix("À quel moment", [["", "N'importe quand"], ...R.MOMENTS.map((m) => [m, MOMENTS[m][0]])], h ? h.moment || "" : "");
     const apres = choix("Après", [["", "Rien de précis"], ...mots], h ? h.apres || "" : themeVu("sommeil") && mots[0][0] !== "sommeil" ? "sommeil" : "");
-    const qui = actifs().map((e) => ({ id: e.id, c: coche(e.prenom, !h || habitudesDe(e).some((x) => R.memeHabitude(x, h))) }));
-    ouvrir(h ? "Modifier l'habitude" : "Ajouter une habitude", el("div", { className: "pile" }, prevoir.noeud, moment.noeud, apres.noeud, el("div", { role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), qui.map((q) => q.c.noeud))), async () => {
-      const n = { apres: apres.lire() || null, prevoir: prevoir.lire(), moment: moment.lire() || null }, choisis = qui.filter((q) => q.c.lire()).map((q) => q.id);
+    const qui = choixEnfants((e) => !avant || avant.enfants.includes(e.id));
+    const portee = choix("Sur quels téléphones ?", [["", "Toute la famille"], ["ici", "Seulement celui-ci"]], !peutRegler() || avant && avant.ici ? "ici" : "");
+    const noteIci = el("p", { className: "doux" });
+    const suivre = () => { noteIci.textContent = portee.lire() ? "Elle reste sur ce téléphone. Les autres ne la reçoivent pas, et une sauvegarde ne la contient pas." : "Les autres téléphones la reçoivent au prochain échange."; };
+    portee.noeud.addEventListener("change", suivre); portee.noeud.hidden = !peutRegler(); suivre();
+    ouvrir(h ? "Modifier l'habitude" : "Ajouter une habitude", el("div", { className: "pile" }, prevoir.noeud, moment.noeud, apres.noeud, qui.noeud, portee.noeud, noteIci), async () => {
+      const n = { apres: apres.lire() || null, prevoir: prevoir.lire(), moment: moment.lire() || null }, enfants = actifs().length < 2 ? actifs().map((e) => e.id) : qui.lire();
       if (!n.apres && !n.moment) throw new Error("Choisis un moment, ou après quoi.");
       if (!R.habitudeValide(n)) throw new Error("Choisis deux choses différentes.");
-      if (!choisis.length) throw new Error("Choisis au moins un enfant.");
-      await changerHabitude(h, n, choisis);
-    }, { supprimer: h && (() => changerHabitude(h, null, [])) });
+      if (!enfants.length) throw new Error("Choisis au moins un enfant.");
+      const ici = portee.lire() === "ici", remplacee = avant && !avant.ici && R.memeHabitude(avant.h, n);
+      if (ici && !remplacee && actifs().filter((e) => enfants.includes(e.id)).every((e) => contient(familialesDe(e), n))) throw new Error("Cette habitude existe déjà pour toute la famille.");
+      await changerHabitude(avant, { h: n, ici, enfants });
+    }, { supprimer: h && (() => changerHabitude(avant, null)) });
   }
-  function ouvrirMoments() {
-    const plages = R.plagesDe(actifs()[0]);
+  function ouvrirMoments(enfants) {
+    const plages = R.plagesDe(enfants[0]), qui = choixEnfants((e) => enfants.includes(e));
     const lignes = R.MOMENTS.map((m) => { const [de, a] = plages[m].map((v) => el("input", { type: "time", value: v })); return { m, de, a, noeud: el("div", { role: "group", "aria-label": MOMENTS[m][0] }, el("strong", {}, MOMENTS[m][0]), el("div", { className: "deux heures-moment" }, champ("Début", de), champ("Fin", a))) }; });
-    ouvrir("Les moments de la journée", el("div", { className: "pile" }, el("p", { className: "doux" }, "Ces heures valent pour tous les enfants. Une plage peut passer minuit, comme la nuit."), lignes.map((l) => l.noeud)), async () => {
+    ouvrir("Les moments de la journée", el("div", { className: "pile" }, el("p", { className: "doux" }, "Une plage peut passer minuit, comme la nuit. Pour donner ses propres heures à un enfant, ne coche que lui."), qui.noeud, lignes.map((l) => l.noeud)), async () => {
       const n = {};
       for (const l of lignes) {
         n[l.m] = [l.de.value, l.a.value];
         if (!R.plageValide(n[l.m])) throw new Error(MOMENTS[l.m][0] + " : indique un début et une fin différents.");
       }
-      await appliquer(actifs().map((e) => ({ collection: "enfants", objet: reviser(doc.enfants.find((x) => x.id === e.id), { plages: n }) })));
+      const choisis = actifs().length < 2 ? actifs() : actifs().filter((e) => qui.lire().includes(e.id));
+      if (!choisis.length) throw new Error("Choisis au moins un enfant.");
+      await appliquer(choisis.map((e) => ({ collection: "enfants", objet: reviser(doc.enfants.find((x) => x.id === e.id), { plages: n }) })));
     });
   }
   function blocHabitudes() {
-    const liste = [];
-    for (const e of actifs()) for (const h of habitudesDe(e)) if (habitudeVue(h) && !liste.some((x) => R.memeHabitude(x, h))) liste.push(h);
-    const proposees = [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => habitudeVue(p) && !liste.some((h) => R.memeHabitude(h, p)));
+    const regler = peutRegler(), tous = actifs().map((e) => e.id), liste = [];
+    for (const e of actifs()) for (const h of familialesDe(e)) {
+      const deja = liste.find((x) => R.memeHabitude(x.h, h));
+      if (deja) deja.enfants.push(e.id); else if (habitudeVue(h)) liste.push({ h, ici: false, enfants: [e.id] });
+    }
+    for (const { enfants, ...h } of habitudesIci()) { const la = enfants.filter((id) => tous.includes(id)); if (la.length && habitudeVue(h)) liste.push({ h, ici: true, enfants: la }); }
+    const nom = (x) => nomHabitude(x.h) + " (" + pourLesquels(actifs().filter((e) => x.enfants.includes(e.id))) + (x.ici ? ", seulement sur ce téléphone" : "") + ")";
+    const proposees = !regler ? [] : [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => habitudeVue(p) && !liste.some((x) => R.memeHabitude(x.h, p)));
     return actifs().length > 0 && R.HABITUDES.some(themeVu) && el("section", { className: "bloc" }, el("h2", {}, "Vos habitudes"),
       el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. Un bouton apparaît alors sur sa carte, pour noter d'un geste. Il s'efface dès que c'est noté, ou après 3 heures. Avec un moment, il reste affiché pendant ce moment, et la fiche de l'enfant montre sa journée. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
-      liste.map((h) => el("button", { type: "button", className: "lien", onclick: () => ouvrirHabitude(h) }, nomHabitude(h) + " (" + actifs().filter((e) => habitudesDe(e).some((x) => R.memeHabitude(x, h))).map((e) => e.prenom).join(", ") + ")")),
-      proposees.map((p) => bouton("Activer : " + nomHabitude(p).toLowerCase(), () => essayer(() => changerHabitude(null, p, actifs().map((e) => e.id))))),
+      el("p", { className: "doux" }, regler ? "Une habitude vaut pour tous les enfants et toute la famille, sauf si tu la limites." : "Les habitudes de la famille se changent avec un responsable qui a accès aux réglages. Celles que tu ajoutes restent sur ce téléphone."),
+      liste.map((x) => regler || x.ici ? el("button", { type: "button", className: "lien", onclick: () => ouvrirHabitude(x) }, nom(x)) : el("p", {}, nom(x))),
+      proposees.map((p) => bouton("Activer : " + nomHabitude(p).toLowerCase(), () => essayer(() => changerHabitude(null, { h: p, ici: false, enfants: tous })))),
       bouton("Ajouter une habitude", () => ouvrirHabitude()),
       el("h3", {}, "Les moments de la journée"),
-      el("p", { className: "doux" }, R.MOMENTS.map((m) => MOMENTS[m][0] + " : " + plageLue(R.plagesDe(actifs()[0])[m])).join(". ") + "."),
-      bouton("Changer les heures", ouvrirMoments));
+      memesHeures().flatMap((g) => [el("p", { className: "doux" }, memesHeures().length > 1 && el("strong", {}, g.map((e) => e.prenom).join(", ") + ". "), R.MOMENTS.map((m) => MOMENTS[m][0] + " : " + plageLue(R.plagesDe(g[0])[m])).join(". ") + "."),
+        regler && el("button", { type: "button", className: "bouton", "aria-label": "Changer les heures" + (memesHeures().length > 1 ? " : " + g.map((e) => e.prenom).join(", ") : ""), onclick: () => ouvrirMoments(g) }, "Changer les heures")]));
   }
 
   function blocsAdmin() {
