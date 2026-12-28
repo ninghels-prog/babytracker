@@ -605,6 +605,29 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return oui.length ? oui : ici;
   }
 
+  /* Les droits types. « permanent » : tout, sauf donner des droits. « proche » : tout voir et tout noter, sans les réglages.
+     « garde » : les dernières heures seulement, pendant une durée fixée. « lecture » : tout voir, sans noter.
+     Un accès sans précision, d'avant 0.37.0, est celui d'un proche. */
+  const PROFILS = ["admin", "permanent", "proche", "garde", "lecture"];
+  const HEURES_GARDE = 6;
+  const profilDe = (a) => a.role === "admin" ? "admin" : a.role === "lecture" ? "lecture" : a.jusqua ? "garde" : a.reglages ? "permanent" : "proche";
+  /* Ce qu'il faut écrire dans « acces ». Prolonger une garde en cours garde son début ; après la fin, la vue repart des dernières heures. */
+  function accesPour(profil, heures, actuel, maintenant) {
+    const suite = actuel && actuel.jusqua && Date.parse(actuel.jusqua) > +maintenant;
+    return Object.assign({ role: { admin: "admin", lecture: "lecture" }[profil] || "edition", reglages: profil === "permanent", jusqua: null, depuis: null },
+      profil === "garde" && { jusqua: versIso((suite ? Date.parse(actuel.jusqua) : +maintenant) + heures * HEURE), depuis: suite && actuel.depuis || versIso(+maintenant - HEURES_GARDE * HEURE) });
+  }
+  /* « fini » : la durée est écoulée, ou la personne a été retirée. */
+  function droits(doc, personneId, maintenant) {
+    const p = doc.personnes.find((x) => x.id === personneId);
+    const a = doc.acces.filter((x) => x.personneId === personneId).sort((x, y) => PROFILS.indexOf(profilDe(x)) - PROFILS.indexOf(profilDe(y)))[0];
+    const la = p && !p.suivi.supprimeLe;
+    const profil = la && admins(doc).some((x) => x.id === personneId) ? "admin" : a ? profilDe(a) : "proche";
+    const jusqua = profil === "garde" ? a.jusqua : null;
+    return { profil, admin: la && profil === "admin" || false, reglages: la && ["admin", "permanent"].includes(profil) || false, noter: profil !== "lecture", jusqua, depuis: profil === "garde" ? a.depuis || null : null,
+      retire: !la, fini: !la || !!jusqua && Date.parse(jusqua) <= +maintenant };
+  }
+
   /* Une personne responsable. « allaite » : vrai, faux ou null (non précisé), au choix de chacun.
      « qualite » : un mot libre (« Mamy », « Babysitter »…) ou null. Il s'affiche, et ne change rien d'autre. */
   function nouvelleResponsable(id, numero, meta, maintenant) {
@@ -1068,7 +1091,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
-    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
+    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || [a.jusqua, a.depuis].some((x) => ![undefined, null].includes(x) && !dateValide(x)) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
     for (const p of doc.personnes) if (typeof p.nom !== "string" || !p.nom.trim() || ![null, true, false].includes(p.allaite) ||
       ![undefined, null].includes(p.qualite) && (typeof p.qualite !== "string" || !p.qualite.trim() || p.qualite.length > 40) || !suiviOk(p.suivi)) return non;
     for (const m of doc.soins) {
@@ -1264,7 +1287,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, stable, sansEnfant, memeFamille, reunir, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, droits, PROFILS, accesPour, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, stable, sansEnfant, memeFamille, reunir, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
 </script>
 <script>
@@ -1320,12 +1343,30 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   /* ---------- Paquet ---------- */
 
-  /* « recu » : le dernier paquet de l'autre téléphone, ou null au premier code. */
-  function paquet(doc, meta, recu, maintenant, version, distincts) {
+  /* Ce qu'une garde temporaire peut voir : ce qui touche ses heures, et rien d'avant. */
+  const visible = (e, droits) => !droits.depuis || Date.parse(e.fin || e.debut) >= Date.parse(droits.depuis) || e.type === "sommeil" && !e.fin && !e.suivi.supprimeLe;
+  /* Les saisies faites sur ce téléphone, que personne n'a encore reçues. « rendu » : l'heure du dernier code dont un autre a confirmé la lecture. */
+  const aRendre = (doc, meta) => doc.evenements.filter((e) => e.suivi.appareilId === meta.appareilId && !(meta.rendu && Date.parse(e.suivi.modifieLe) <= Date.parse(meta.rendu)));
+  const confirme = (meta, recu) => recu.avec === meta.appareilId && !!recu.repond && !(meta.rendu && Date.parse(meta.rendu) >= Date.parse(recu.repond)) ? Object.assign({}, meta, { rendu: recu.repond }) : meta;
+  /* Une garde ne conserve que ce qu'elle peut voir, et ce qu'elle doit encore rendre. */
+  function alleger(doc, meta, droits) {
+    if (!droits.depuis) return doc;
+    const dus = new Set(aRendre(doc, meta).map((e) => e.id));
+    return Object.assign({}, doc, { evenements: doc.evenements.filter((e) => dus.has(e.id) || visible(e, droits)) });
+  }
+
+  /* « recu » : le dernier paquet de l'autre téléphone, ou null au premier code. « invite » : la personne qui va le rejoindre, ou null. */
+  function paquet(doc, meta, recu, maintenant, version, distincts, invite) {
     const depuis = R.versIso(+maintenant - DETAIL).slice(0, 10);
     const ignores = ignoresAvec(doc, recu);
+    /* Les droits de celui qui lira : une garde ne reçoit que ses heures, et plus rien après la fin. */
+    const lecteur = invite || recu && recu.personneId, connu = lecteur && doc.personnes.some((p) => p.id === lecteur);
+    const siens = connu ? R.droits(doc, lecteur, maintenant) : null, miens = R.droits(doc, meta.personneId, maintenant);
     let envoyer;
-    if (recu) {
+    if (siens && siens.fini) envoyer = () => false;
+    else if (siens && siens.depuis) envoyer = (e) => visible(e, siens) && !(recu && recu.liste && recu.liste[e.id] === marque(e));
+    else if (miens.depuis) { const dus = new Set(aRendre(doc, meta).map((e) => e.id)); envoyer = (e) => dus.has(e.id); }
+    else if (recu) {
       const la = new Set(ecarts(resume(doc, recu.resume.depuis), recu.resume, ignores));
       envoyer = (e) => la.has(caseDe("evenements", e, recu.resume.depuis));
     } else envoyer = (e) => Date.parse(e.suivi.modifieLe) > +maintenant - RECENT;
@@ -1334,7 +1375,17 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       enfants: doc.enfants.map((e) => Object.assign(sansPhoto(e), e.photoEnAttente ? {} : { photoCle: e.photo ? court(empreinte(e.photo)) : null })),
       evenements: doc.evenements.filter((e) => !ignores.has(e.enfantId) && envoyer(e))
     });
-    return { format: FORMAT, version, le: R.versIso(maintenant), appareilId: meta.appareilId, doc: d, resume: resume(doc, depuis), distincts: distincts || [] };
+    return Object.assign({ format: FORMAT, version, le: R.versIso(maintenant), appareilId: meta.appareilId, personneId: meta.personneId, doc: d, resume: resume(doc, depuis), distincts: distincts || [] },
+      recu && recu.le && { avec: recu.appareilId, repond: recu.le }, invite && { invite },
+      miens.depuis && { liste: Object.fromEntries(doc.evenements.map((e) => [e.id, marque(e)])) });
+  }
+
+  const marque = (e) => court(empreinte(R.stable(e)));
+
+  /* L'échange est-il terminé, vu d'ici ? Une garde n'a jamais les mêmes données que les autres : elle a fini quand ses saisies sont confirmées. */
+  function fini(doc, meta, recu, maintenant) {
+    if (R.droits(doc, meta.personneId, maintenant).depuis) return recu.avec === meta.appareilId && !aRendre(doc, meta).length;
+    return !recu.liste && pareils(doc, recu);
   }
 
   /* Remet la photo que ce téléphone connaît déjà, et note s'il en manque une. */
@@ -1483,7 +1534,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     };
   }
 
-  return { FORMAT, resume, pareils, paquet, recevoir, lien, estVide, avecPhotos, doublons, memesFiches, cleDe, decalage, compressible, serrer, ouvrir, versTexte, versOctets, cadres, lecteur };
+  return { FORMAT, aRendre, confirme, alleger, fini, resume, pareils, paquet, recevoir, lien, estVide, avecPhotos, doublons, memesFiches, cleDe, decalage, compressible, serrer, ouvrir, versTexte, versOctets, cadres, lecteur };
 });
 </script>
 <script>
@@ -13936,7 +13987,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.36.0";
+  const VERSION = "0.37.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -14512,6 +14563,11 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   const responsables = () => doc.personnes.filter((p) => !p.suivi.supprimeLe);
   const responsable = () => doc.personnes.find((p) => p.id === meta.personneId) || responsables()[0];
   const estAdmin = (p) => R.admins(doc).some((x) => x.id === (p || responsable()).id);
+  const droitsDe = (p) => R.droits(doc, p.id, new Date());
+  const accesFini = () => droitsDe(responsable()).fini;
+  const peutRegler = () => droitsDe(responsable()).reglages;
+  /* Vrai, avec un message, si la personne peut seulement consulter. */
+  const lectureSeule = () => !droitsDe(responsable()).noter && (annoncer("Tu peux consulter, mais pas noter. Un admin peut changer tes droits."), true);
   const selection = () => actifs().filter((e) => !ecartes.has(e.id));
   const enfantDe = (id) => doc.enfants.find((e) => e.id === id);
   const heure = (iso) => new Date(iso).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
@@ -15109,7 +15165,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
       precedent.classList.toggle("deja", !!p && medicament);
       precedent.textContent = p ? (medicament ? "Dernière prise pour " : "Dernière fois pour ") + enfant.prenom + " : il y a " + R.duree(Date.now() - Date.parse(p.debut)) + ", le " + new Date(p.debut).toLocaleString("fr-BE", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) + (medicament ? " (" + texteDose(p.details) + ")." : ".")
         : (medicament ? "Aucune autre prise notée pour " : "Pas encore noté pour ") + enfant.prenom + ".";
-      garder.noeud.hidden = !n || connu() || !estAdmin();
+      garder.noeud.hidden = !n || connu() || !peutRegler();
       puces.forEach((b, i) => { b.setAttribute("aria-pressed", String(R.memeSoin(liste[i], saisi()))); b.hidden = !!types && liste[i].genre !== genre.lire(); });
       taListe.hidden = puces.every((b) => b.hidden);
     };
@@ -15342,6 +15398,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 
   /* Une saisie pour un ou plusieurs enfants, ou la correction d'un événement existant. */
   function ouvrirSaisie(genre, existant, deplie, prerempli, pour) {
+    if (lectureSeule()) return;
     const s = SAISIES[genre];
     const ouvertA = new Date();
     const enfants = existant ? [enfantDe(existant.enfantId)] : prerempli ? [prerempli.enfant] : pour ? [pour] : actifs();
@@ -15454,6 +15511,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   const retour = (e) => ({ type: e.type, debut: e.debut, fin: e.fin, details: e.details, note: e.note, repasId: e.repasId, rangRepas: e.rangRepas });
 
   function reveiller(sommeil) {
+    if (lectureSeule()) return;
     return essayer(async () => {
       const e = courant(sommeil);
       const maintenant = new Date();
@@ -15465,6 +15523,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   }
 
   function finirHumeur(humeur) {
+    if (lectureSeule()) return;
     return essayer(async () => {
       const e = courant(humeur), maintenant = new Date();
       if (+maintenant - Date.parse(e.debut) < 1000) return;
@@ -15476,6 +15535,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 
   /* Le rot vient souvent après l'enregistrement du repas : un seul geste suffit alors. */
   function noterRot(repas) {
+    if (lectureSeule()) return;
     return essayer(async () => {
       const e = courant(repas);
       const avant = retour(e);
@@ -15666,7 +15726,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   function ecranFiche() {
     const enfant = enfantDe(fiche), maintenant = new Date();
     const evts = siens(enfant);
-    return [entete("Fiche", estAdmin() && el("button", { type: "button", className: "lien", "aria-label": "Réglages de " + enfant.prenom, onclick: () => enAdmin(() => ouvrirEnfant(enfantDe(enfant.id))) }, "Réglages"), lien("Retour", aller("accueil"))),
+    return [entete("Fiche", peutRegler() && el("button", { type: "button", className: "lien", "aria-label": "Réglages de " + enfant.prenom, onclick: () => enAdmin(() => ouvrirEnfant(enfantDe(enfant.id))) }, "Réglages"), lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
         el("div", { className: "qui c-" + enfant.couleur }, badge(enfant, true), el("span", { className: "nom" }, el("strong", {}, enfant.prenom), el("span", { className: "doux" }, [ageLu(enfant, maintenant), jourLong(maintenant)].filter(Boolean).join(" · ")))),
         blocJournee(enfant, evts, maintenant),
@@ -15694,6 +15754,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 
   /* Un soin se note en un geste. Un médicament passe par la feuille de saisie, qui montre l'enfant, le nom, la dose et la dernière prise. */
   function noterPrevu(enfant, soin, prevu) {
+    if (lectureSeule()) return;
     if (soin.genre === "medicament") return ouvrirSaisie("soin", null, false, { enfant, genre: soin.genre, nom: soin.nom, dose: prevu.dose, unite: prevu.unite });
     return essayer(async () => {
       const maintenant = new Date();
@@ -15882,17 +15943,17 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         recent(r.medicament) && el("p", {}, logo("medicament", 14), " ", el("strong", {}, r.medicament.details.nom + ", " + texteDose(r.medicament.details)), " ", el("span", { className: "doux" }, "il y a " + ilYA(r.medicament.debut)))),
       frise(enfant, evts, maintenant),
       /* Sous la frise, ce qui vient ensuite : les habitudes en attente. */
-      el("div", { className: "remarques" }, R.attentes(evts, enfantVu(enfant), maintenant).map((h) => el("button", { type: "button", className: "bouton", "aria-label": "Noter : " + nomHabitude(h) + ", " + enfant.prenom, onclick: () => ouvrirSaisie(h.prevoir, null, false, null, enfant) }, logo(logosGenre(h.prevoir)[0], 16), el("span", {}, nomHabitude(h))))),
+      el("div", { className: "remarques" }, droitsDe(responsable()).noter && R.attentes(evts, enfantVu(enfant), maintenant).map((h) => el("button", { type: "button", className: "bouton", "aria-label": "Noter : " + nomHabitude(h) + ", " + enfant.prenom, onclick: () => ouvrirSaisie(h.prevoir, null, false, null, enfant) }, logo(logosGenre(h.prevoir)[0], 16), el("span", {}, nomHabitude(h))))),
       el("div", { className: "gestes" },
         el("button", { type: "button", className: "bouton", "aria-label": "Voir la fiche : " + enfant.prenom, onclick: voirFiche }, "Voir la fiche"),
-        prevus.length > 0 && el("button", { type: "button", className: "bouton", "aria-label": "Soins prévus : " + enfant.prenom + ", " + faits + " sur " + prevus.length, onclick: () => ouvrirSaisie("soin", null, false, null, enfant) }, "Soins ", el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
+        droitsDe(responsable()).noter && [prevus.length > 0 && el("button", { type: "button", className: "bouton", "aria-label": "Soins prévus : " + enfant.prenom + ", " + faits + " sur " + prevus.length, onclick: () => ouvrirSaisie("soin", null, false, null, enfant) }, "Soins ", el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
         r.repas && vu("rot") && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
         r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours)),
-        r.humeurEnCours && bouton("Fin : " + LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase(), () => finirHumeur(r.humeurEnCours))));
+        r.humeurEnCours && bouton("Fin : " + LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase(), () => finirHumeur(r.humeurEnCours))]));
   }
 
   function rappelSauvegarde(maintenant) {
-    if (!doc.evenements.length || !estAdmin()) return null;
+    if (!doc.evenements.length || !peutRegler()) return null;
     const depuis = Date.parse(meta.derniereSauvegarde || doc.espace.creeLe);
     if (+maintenant - depuis < 7 * R.JOUR) return null;
     return el("section", { className: "bloc" }, el("p", {}, "Les données n'existent que sur cet appareil. Pense à en garder une copie."),
@@ -16378,36 +16439,68 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     return p.nom + (suite ? " (" + suite + ")" : "");
   };
 
-  function ouvrirResponsable(p) {
-    const qualite = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: p.qualite || "", oninput: () => suivre() });
-    const puces = QUALITES.map((q) => el("button", { type: "button", className: "bouton", onclick: () => { qualite.value = choisie(q) ? "" : q; suivre(); } }, q));
+  function saisieQualite(valeur) {
+    const qualite = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: valeur || "", oninput: () => suivre() });
     const choisie = (q) => R.cleNom(qualite.value) === R.cleNom(q);
+    const puces = QUALITES.map((q) => el("button", { type: "button", className: "bouton", onclick: () => { qualite.value = choisie(q) ? "" : q; suivre(); } }, q));
     const suivre = () => puces.forEach((b, i) => b.setAttribute("aria-pressed", String(choisie(QUALITES[i]))));
     suivre();
+    return { lire: () => qualite.value.trim() || null, noeud: el("div", { className: "pile" },
+      el("div", { className: "champ" }, el("span", {}, "Qui est cette personne pour les enfants ? (facultatif)"), el("div", { className: "puces" }, puces)),
+      champ("Ou avec tes mots", qualite)) };
+  }
+  const PROFILS = {
+    permanent: ["Responsable permanent", "Voit tout, note tout et règle l'app, tout le temps. Seul un admin donne des droits."],
+    proche: ["Proche régulier", "Voit tout et note tout, sans limite de durée. Ne change pas les réglages."],
+    garde: ["Garde temporaire", "Voit les 6 heures d'avant, puis tout ce qui se passe pendant la garde. L'app se bloque à la fin, jusqu'à ce qu'un parent redonne des heures."],
+    lecture: ["Lecture seule", "Voit tout, sans rien noter."],
+    admin: ["Admin", "Comme un responsable permanent, et donne aussi les droits."]
+  };
+  const heuresGarde = (libelle, valeur) => {
+    const n = nombre(libelle, valeur, 1);
+    return { noeud: n.noeud, lire() { const h = n.lire(); if (!Number.isInteger(h) || h < 1 || h > 168) throw new Error("Une garde dure de 1 à 168 heures."); return h; } };
+  };
+  /* Droits proposés : ceux que la personne qui utilise ce téléphone peut donner. Sans admin, seulement une garde. */
+  function saisieDroits(d, avecAdmin) {
+    const cles = Object.keys(PROFILS).filter((c) => (c !== "admin" || avecAdmin) && (estAdmin() || c === "garde"));
+    const explique = el("p", { className: "doux" }), heures = heuresGarde(d && d.jusqua ? (d.fini ? "Heures à redonner" : "Heures à ajouter") : "Durée de la garde, en heures", d && d.jusqua ? null : 6);
+    const c = choix("Ses droits", cles.map((k) => [k, PROFILS[k][0]]), d ? d.profil : cles[0], () => suivre());
+    const suivre = () => { explique.textContent = PROFILS[c.lire()][1] + (d && d.jusqua && c.lire() === "garde" ? " " + (d.fini ? "Terminée le " : "Prévue jusqu'au ") + quandCourt({ debut: d.jusqua }) + "." : ""); heures.noeud.hidden = c.lire() !== "garde"; };
+    suivre();
+    return { noeud: el("div", { className: "pile questions" }, c.noeud, explique, heures.noeud),
+      profil: () => c.lire(),
+      /* null : la garde en cours ne change pas. */
+      heures: () => c.lire() !== "garde" ? null : d && d.jusqua && !heures.noeud.querySelector("input").value.trim() ? null : heures.lire() };
+  }
+  const droitsLus = (p) => { const d = droitsDe(p); return PROFILS[d.profil][0].toLowerCase() + (d.jusqua ? d.fini ? ", terminée" : " jusqu'au " + quandCourt({ debut: d.jusqua }) : ""); };
+  /* Une fiche d'avant 0.11.0 n'a pas de suivi. */
+  function objetsAcces(personneId, profil, heures) {
+    const siens = doc.acces.filter((a) => a.personneId === personneId), le = new Date();
+    if (profil === "garde" && heures === null) return [];
+    if (!siens.length) return [{ collection: "acces", objet: Object.assign({ id: R.nouvelId("acc"), personneId, portee: "tout", fratrieIds: [] }, R.accesPour(profil, heures, null, le), { suivi: R.suiviNeuf(meta, le) }) }];
+    return siens.map((a) => [a, R.accesPour(profil, heures, a, le)]).filter(([a, n]) => Object.keys(n).some((k) => (a[k] || null) !== (n[k] || null)))
+      .map(([a, n]) => ({ collection: "acces", objet: a.suivi ? reviser(a, n) : Object.assign({}, a, n, { suivi: R.suiviNeuf(meta, le) }) }));
+  }
+  const SANS_RESEAU = "Il n'y a pas de serveur : un changement de droits n'arrive sur l'autre téléphone qu'au prochain échange. La fin d'une garde, elle, agit seule, d'après l'heure de ce téléphone. Rien n'empêche une capture d'écran.";
+
+  function ouvrirResponsable(p) {
+    const qualite = saisieQualite(p.qualite), droitsChoisis = saisieDroits(droitsDe(p), true);
     const nom = el("input", { type: "text", maxLength: 40, autocomplete: "off", value: p.nom });
     const allaite = choix("Allaite ?", [["", "Non précisé"], ["oui", "Oui"], ["non", "Non"]], p.allaite === true ? "oui" : p.allaite === false ? "non" : "");
     const actuel = () => doc.personnes.find((x) => x.id === p.id);
     const ranger = (objet) => appliquer([{ collection: "personnes", objet }]);
-    const admin = choix("Accès à la partie admin ?", [["oui", "Oui"], ["non", "Non"]], estAdmin(p) ? "oui" : "non");
-    /* Le rôle est dans « acces ». Une fiche d'avant 0.11.0 n'y a pas de suivi. */
-    const changerRole = (role) => {
-      const siens = doc.acces.filter((a) => a.personneId === p.id);
-      if (!siens.length) return [{ collection: "acces", objet: { id: R.nouvelId("acc"), personneId: p.id, role, portee: "tout", fratrieIds: [], suivi: R.suiviNeuf(meta, new Date()) } }];
-      return siens.filter((a) => a.role !== role).map((a) => ({ collection: "acces", objet: a.suivi ? reviser(a, { role }) : Object.assign({}, a, { role, suivi: R.suiviNeuf(meta, new Date()) }) }));
-    };
     ouvrir("Modifier " + p.nom, el("div", { className: "pile" }, champ("Nom", nom),
-      el("div", { className: "champ" }, el("span", {}, "Qui est cette personne pour les enfants ? (facultatif)"), el("div", { className: "puces" }, puces)),
-      champ("Ou avec tes mots", qualite), admin.noeud,
-      el("p", { className: "doux" }, "Sans cet accès, la personne note et corrige les saisies, et consulte l'historique. Elle ne change ni les enfants, ni les responsables, ni les soins prévus, ni les sauvegardes."), vu("tetee") && allaite.noeud,
+      qualite.noeud, droitsChoisis.noeud,
+      el("p", { className: "doux" }, SANS_RESEAU), vu("tetee") && allaite.noeud,
       vu("tetee") && vu("biberon") && el("p", { className: "doux" }, "Sur l'appareil de cette personne, « Oui » choisit d'avance la tétée et « Non » le biberon. L'autre bouton reste à côté.")), async () => {
       if (!nom.value.trim()) throw new Error("Indique un nom.");
-      const role = admin.lire() === "oui" ? "admin" : "edition";
-      if (role !== "admin" && !R.admins(doc).some((x) => x.id !== p.id)) throw new Error("Il faut au moins un responsable avec l'accès admin.");
-      const objet = reviser(actuel(), { nom: nom.value.trim(), qualite: qualite.value.trim() || null, allaite: { oui: true, non: false }[allaite.lire()] ?? null });
-      await appliquer([{ collection: "personnes", objet }, ...changerRole(role)]);
+      const profil = droitsChoisis.profil(), heures = droitsChoisis.heures();
+      if (profil !== "admin" && !R.admins(doc).some((x) => x.id !== p.id)) throw new Error("Il faut au moins un responsable avec l'accès admin.");
+      const objet = reviser(actuel(), { nom: nom.value.trim(), qualite: qualite.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null });
+      await appliquer([{ collection: "personnes", objet }, ...objetsAcces(p.id, profil, heures)]);
     }, { supprimer: p.id !== responsable().id && (async () => {
       await ranger(reviser(actuel(), { supprimeLe: R.versIso(new Date()) }));
-      annoncer(p.nom + " : retiré.", () => essayer(() => ranger(reviser(actuel(), { supprimeLe: null }))));
+      annoncer(p.nom + " : retiré. Son téléphone le saura au prochain échange.", () => essayer(() => ranger(reviser(actuel(), { supprimeLe: null }))));
     }) });
   }
 
@@ -16444,7 +16537,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
       return ouvrirDetail("Installer sur iPhone ou iPad", el("div", { className: "pile" },
         deja && el("section", { className: "bloc" }, el("h2", {}, "1. Garde d'abord tes données"),
           el("p", {}, "L'app installée commence vide : elle ne voit pas ce que tu as noté ici. Fais une sauvegarde et choisis « Enregistrer dans Fichiers »."),
-          estAdmin() && !codeAdmin() ? bouton("Faire une sauvegarde", exporter, "principal") : el("p", { className: "doux" }, "Un responsable admin peut la faire dans les réglages.")),
+          peutRegler() && !codeAdmin() ? bouton("Faire une sauvegarde", exporter, "principal") : el("p", { className: "doux" }, "Un responsable admin peut la faire dans les réglages.")),
         el("section", { className: "bloc" }, el("h2", {}, (deja ? "2. " : "") + "Ajoute l'app"), liste(
           etape("Ouvre cette page dans Safari."),
           etape("Touche Partager. Si tu ne vois pas ce bouton, touche d'abord « ••• ».", signePartager()),
@@ -16480,7 +16573,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 
   /* Fait l'action tout de suite, ou après le code s'il y en a un. */
   function enAdmin(action) {
-    if (!estAdmin()) return;
+    if (!peutRegler()) return;
     if (!codeAdmin() || ouvert) return action();
     const code = champCode();
     ouvrir("Partie admin", el("div", { className: "pile" }, champ("Code", code), lien("Code oublié ?", demanderRetrait)), async () => {
@@ -16573,7 +16666,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   let dejaRappeles = null;
   /* Prévient quand une habitude vient d'arriver, app ouverte. Au lancement, l'accueil les montre déjà : rien ne sonne. */
   function verifierRappels() {
-    if (!doc || document.hidden || feuille.open || !annonce.hidden) return;
+    if (!doc || document.hidden || feuille.open || !annonce.hidden || accesFini()) return;
     const maintenant = new Date();
     const dus = actifs().flatMap((e) => R.attentes(siens(e), enfantVu(e), maintenant).map((h) => [e, h])), cle = ([e, h]) => e.id + " " + nomHabitude(h);
     const nouveaux = dejaRappeles ? dus.filter((x) => !dejaRappeles.has(cle(x))) : [];
@@ -16614,7 +16707,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     return actifs().length > 0 && R.HABITUDES.some(themeVu) && el("section", { className: "bloc" }, el("h2", {}, "Rappels"),
       el("p", { className: "doux" }, "Ils suivent vos habitudes. L'app ne peut pas sonner quand elle est fermée : pour cela, envoie les heures dans l'agenda du téléphone."),
       dans.noeud, son.noeud,
-      aHeure().length ? bouton("Ajouter à l'agenda du téléphone", ouvrirAgenda) : el("p", { className: "doux" }, "Pour l'agenda, ajoute d'abord une habitude avec un moment, par exemple « Repas à midi ». Cela se fait dans « Vos habitudes »" + (estAdmin() ? "." : ", avec un responsable admin.")));
+      aHeure().length ? bouton("Ajouter à l'agenda du téléphone", ouvrirAgenda) : el("p", { className: "doux" }, "Pour l'agenda, ajoute d'abord une habitude avec un moment, par exemple « Repas à midi ». Cela se fait dans « Vos habitudes »" + (peutRegler() ? "." : ", avec un responsable qui a accès aux réglages.")));
   }
 
   /* ---------- Ce qu'on suit ---------- */
@@ -16785,6 +16878,10 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
           el("p", {}, "Ce qui est déjà noté n'est pas effacé : tout revient si tu remets le thème. Les sauvegardes contiennent toujours tout. Ce choix ne vaut que pour cet appareil.")),
         el("section", { className: "bloc" }, el("h2", {}, "Plusieurs téléphones"),
           el("p", {}, "Dans les réglages, « Échanger avec un autre téléphone » met en commun ce qui est noté sur deux téléphones. L'un montre un code, l'autre le scanne, puis on inverse. Il faut le refaire de temps en temps, par exemple quand on se relaie."),
+          el("p", {}, "Pour un nouveau téléphone, touche « Inviter un membre ». Tu choisis la personne et ses droits, puis elle scanne le code."),
+          Object.values(PROFILS).map(([nom, phrase]) => el("p", {}, el("strong", {}, nom + ". "), phrase)),
+          el("p", {}, "À la fin d'une garde, la personne montre son code à un parent, puis scanne le sien. Le parent reçoit ses saisies. Il redonne des heures, ou finit la garde : les données de la famille s'effacent alors du téléphone de la personne."),
+          el("p", {}, SANS_RESEAU),
           el("p", {}, "Tout s'additionne. Si la même saisie a été changée des deux côtés, le changement le plus récent est gardé et l'autre reste visible. Une saisie supprimée ne revient pas. Si deux personnes ont noté le même biberon, l'app te le demande.")),
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
@@ -16809,11 +16906,12 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   function ecranReglages() {
     const qui = choix("Qui utilise cet appareil ?", responsables().map((p) => [p.id, nomComplet(p)]), responsable().id,
       () => essayer(() => { ouvert = false; return appliquer([], Object.assign({}, meta, { personneId: qui.lire() })); }));
-    const acces = estAdmin(), ferme = acces && codeAdmin() && !ouvert;
+    const acces = peutRegler(), ferme = acces && codeAdmin() && !ouvert;
     return [entete("Réglages", lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
         bouton("Aide : que veut dire chaque logo ?", ouvrirAide),
         blocInstaller(false),
+        meta.membre ? el("section", { className: "bloc" }, el("h2", {}, "Ce téléphone"), el("p", {}, "Utilisé par " + nomComplet(responsable(), droitsLus(responsable())) + ".")) :
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
         blocEchange(),
         blocThemes(false),
@@ -16822,14 +16920,41 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         blocRappels(),
         blocMaj(),
         (!acces || ferme) && el("section", { className: "bloc" }, el("h2", {}, "Partie admin"),
-          el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut noter et consulter l'historique.")),
+          el("p", { className: "doux" }, "Enfants, responsables, soins prévus et sauvegardes." + (acces ? "" : " " + responsable().nom + " n'y a pas accès, mais peut " + (droitsDe(responsable()).noter ? "noter et " : "") + "consulter l'historique.")),
           ferme && bouton("Entrer le code", () => enAdmin(afficher), "principal")),
         ...(acces && !ferme ? blocsAdmin() : []))];
   }
 
   const blocEchange = () => el("section", { className: "bloc" }, el("h2", {}, "Autres téléphones"),
     el("p", { className: "doux" }, "Mets en commun ce qui est noté sur deux téléphones, avec un code à scanner. Aucun compte, aucune connexion Internet."),
-    bouton("Échanger avec un autre téléphone", () => ouvrirEchange(), "principal"));
+    bouton("Échanger avec un autre téléphone", () => ouvrirEchange(), "principal"),
+    peutRegler() ? [bouton("Inviter un membre", () => enAdmin(() => ouvrirEchange(inviter))), el("p", { className: "doux" }, "Pour un nouveau téléphone : tu choisis la personne et ses droits, puis elle scanne ton code.")]
+      : el("p", { className: "doux" }, "Pour inviter une nouvelle personne, demande à un admin ou à un responsable permanent."));
+
+  /* L'accès est fini : l'app ne montre plus les saisies. Celles qui restent à rendre passent encore par un échange. */
+  const texteDus = (n) => n > 1 ? n + " saisies faites ici n'ont pas encore été rendues à la famille." : "Une saisie faite ici n'a pas encore été rendue à la famille.";
+  function ecranFini() {
+    const moi = responsable(), d = droitsDe(moi), autres = responsables().filter((p) => p.id !== moi.id && !droitsDe(p).fini), dus = E.aRendre(doc, meta).length;
+    const qui = !meta.membre && autres.length > 0 && choix("Quelqu'un d'autre utilise cet appareil ?", autres.map((p) => [p.id, nomComplet(p)]), null, () => essayer(() => appliquer([], Object.assign({}, meta, { personneId: qui.lire() }))));
+    return [entete(d.retire ? "Accès retiré" : "Garde terminée"), el("div", { className: "pile" },
+      el("p", {}, d.retire ? moi.nom + " n'a plus accès à ce suivi." : "La garde de " + moi.nom + " s'est terminée le " + new Date(d.jusqua).toLocaleString("fr-BE", { dateStyle: "long", timeStyle: "short" }) + "."),
+      dus > 0 && el("p", {}, el("strong", {}, texteDus(dus))),
+      el("p", {}, "Montre ton code à un parent, puis scanne le sien. " + (d.retire ? "" : "Il reçoit tes saisies, et peut te redonner des heures.")),
+      bouton("Montrer mon code", () => ouvrirEchange(montrerCode), "principal"), bouton("Scanner le code d'un parent", () => ouvrirEchange(scannerCode)),
+      qui && el("section", { className: "bloc" }, qui.noeud),
+      meta.membre && bouton("Effacer les données de cette famille", quitter, "danger"))];
+  }
+  function quitter() {
+    const dus = E.aRendre(doc, meta).length;
+    if (!confirm((dus ? "ATTENTION : " + texteDus(dus) + " Elles seront PERDUES. Montre d'abord ton code à un parent.\n\n" : "") + "Effacer définitivement de ce téléphone toutes les données de cette famille ? Elles restent sur les autres téléphones.")) return;
+    return essayer(async () => { await toutVider(); annoncer("Les données de la famille sont effacées de ce téléphone."); });
+  }
+  async function toutVider() {
+    const neuf = R.documentVide(new Date());
+    await garderTout(neuf.doc, neuf.meta);
+    vue = "accueil"; ecartes.clear();
+    afficher();
+  }
 
   /* Habitudes : rangées dans la fiche de chaque enfant, affichées ici une seule fois avec les prénoms. */
   const habitudesDe = (enfant) => enfant.habitudes || [];
@@ -16885,11 +17010,11 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         el("section", { className: "bloc" }, el("h2", {}, "Enfants"),
           doc.enfants.map((e) => el("button", { type: "button", className: "lien qui", onclick: () => ouvrirEnfant(e) }, badge(e), el("span", {}, e.prenom + (e.statut === "archive" ? " (archivé)" : "")))),
           bouton("Ajouter un enfant", () => ouvrirEnfant())),
-        el("section", { className: "bloc" }, el("h2", {}, "Responsables"),
-          responsables().map((p) => el("button", { type: "button", className: "lien", onclick: () => ouvrirResponsable(p) }, nomComplet(p, estAdmin(p) && "admin", p.allaite && "allaite"))),
-          el("p", { className: "doux" }, "Touche un nom pour le changer, dire qui est cette personne, lui donner l'accès admin ou indiquer si elle allaite. Le réglage « Allaité ? » de chaque enfant passe avant."),
+        estAdmin() && el("section", { className: "bloc" }, el("h2", {}, "Responsables"),
+          responsables().map((p) => el("button", { type: "button", className: "lien", onclick: () => ouvrirResponsable(p) }, nomComplet(p, droitsLus(p), p.allaite && "allaite"))),
+          el("p", { className: "doux" }, "Touche un nom pour le changer, dire qui est cette personne, changer ses droits ou indiquer si elle allaite. Le réglage « Allaité ? » de chaque enfant passe avant."),
           bouton("Ajouter un responsable", ajouterResponsable)),
-        blocCode(),
+        estAdmin() && blocCode(),
         (vu("soin") || vu("medicament")) && el("section", { className: "bloc" }, el("h2", {}, "Soins et médicaments"),
           el("p", { className: "doux" }, "Ta liste sert de raccourci pendant la saisie. Elle n'indique aucune dose."),
           doc.soins.filter((m) => !m.suivi.supprimeLe && vu(m.genre)).sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map((m) =>
@@ -16906,12 +17031,12 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   }
 
   function ecranBienvenue() {
-    const libre = estAdmin() && !codeAdmin();
+    const libre = peutRegler() && !codeAdmin();
     return [entete("Bienvenue"), el("div", { className: "pile" },
       el("p", {}, "Suis les repas, les couches, le sommeil et bien d'autres choses pour plusieurs bébés à la fois. Tout reste sur cet appareil."),
       !doc.enfants.length && blocThemes(true),
       libre && bouton("Ajouter un enfant", () => ouvrirEnfant(), "principal"),
-      libre && !doc.enfants.length && bouton("Rejoindre un autre téléphone", () => ouvrirEchange(true)),
+      libre && !doc.enfants.length && bouton("Rejoindre une famille : scanner l'invitation", () => ouvrirEchange(scannerCode)),
       libre && bouton("Restaurer une sauvegarde", importer),
       I.appareil === "iphone" && I.ouverteEnApp() && el("p", {}, "Tu avais déjà noté des enfants dans Safari ? Ils n'ont pas disparu, mais l'app installée ne les voit pas. Dans Safari, ouvre Réglages et touche « Faire une sauvegarde ». Reviens ensuite ici pour la restaurer."),
       blocInstaller(true),
@@ -16996,7 +17121,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     const r = R.fusionner(doc, recu), erreur = R.erreurDocument(r.doc);
     if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
     if (!echange) ouvrirEchange();
-    await integrer(r, { distincts: [], resume: null }, false);
+    await integrer(r, { distincts: [], resume: null }, null);
   }
   async function remplacerTout(recu) {
       const appareil = { id: R.nouvelId("app"), nom: "Cet appareil" };
@@ -17038,10 +17163,10 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     if (!feuille.open) feuille.showModal();
     feuille.scrollTop = 0;
   }
-  function ouvrirEchange(scannerDabord) {
+  function ouvrirEchange(debut) {
     if (feuille.open) feuille.close();
-    const e = echange = { recu: null, stop: null, arreter() { if (this.stop) this.stop(); this.stop = null; } };
-    if (scannerDabord) scannerCode(); else debutEchange();
+    const e = echange = { recu: null, invite: null, stop: null, arreter() { if (this.stop) this.stop(); this.stop = null; } };
+    (debut || debutEchange)();
     feuille.addEventListener("close", () => { e.arreter(); if (echange === e) echange = null; afficher(); }, { once: true });
   }
   const sansCode = () => !E.compressible() && el("p", { className: "erreur" }, "Ce téléphone est trop ancien pour les codes. Utilise un fichier de sauvegarde.");
@@ -17049,9 +17174,38 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     etapeEchange("Échanger avec un autre téléphone", el("div", { className: "pile" },
       el("p", {}, "Mets les deux téléphones côte à côte. L'un montre un code, l'autre le scanne, puis on inverse. Aucun compte, aucune connexion Internet."),
       sansCode() || [bouton("Montrer mon code", montrerCode, "principal"), bouton("Scanner l'autre téléphone", scannerCode)],
-      el("p", { className: "doux" }, "Nouveau téléphone ? Ouvre l'app dessus et touche « Rejoindre un autre téléphone », puis montre-lui ce code."),
+      el("p", { className: "doux" }, "Une nouvelle personne, ou un téléphone encore vide ? Un admin utilise plutôt « Inviter un membre », dans les réglages."),
       el("p", { className: "doux" }, "À distance, ou pour les photos : fais une sauvegarde dans les réglages, envoie le fichier, puis restaure-le sur l'autre téléphone. L'app réunit les deux suivis de la même façon."),
       el("p", { className: "doux" }, "Ces codes contiennent des données de santé non chiffrées : ne les montre qu'à une personne de confiance, et ne les prends pas en photo.")));
+  }
+
+  /* L'admin dit qui rejoint et avec quels droits. Le code porte cette réponse : la personne invitée n'a rien à choisir. */
+  function inviter() {
+    /* Sans être admin, on ne peut confier que des gardes. */
+    const autres = responsables().filter((p) => p.id !== responsable().id && (estAdmin() || droitsDe(p).profil === "garde"));
+    const nom = el("input", { type: "text", maxLength: 40, autocomplete: "off", placeholder: "Par exemple : Mamy" }), qualite = saisieQualite(), droitsChoisis = saisieDroits(null, false);
+    const neuf = el("div", { className: "pile" }, champ("Son nom", nom), qualite.noeud, droitsChoisis.noeud), rappel = el("p", {}), encore = heuresGarde("Heures de garde à donner", 6);
+    const qui = choix("Qui va utiliser l'autre téléphone ?", [["", "Une nouvelle personne"], ...autres.map((p) => [p.id, nomComplet(p, droitsLus(p))]), [responsable().id, "Moi, sur un autre appareil"]], "", () => suivre());
+    const suivre = () => {
+      const p = doc.personnes.find((x) => x.id === qui.lire());
+      neuf.hidden = !!p; rappel.hidden = !p;
+      if (p) { const d = droitsDe(p); encore.noeud.hidden = !d.jusqua; rappel.textContent = p.nom + " : " + PROFILS[d.profil][0].toLowerCase() + ". " + PROFILS[d.profil][1]; }
+      else encore.noeud.hidden = true;
+    };
+    suivre();
+    etapeEchange("Inviter un membre", el("div", { className: "pile questions" }, sansCode(), qui.noeud, neuf, rappel, encore.noeud,
+      el("p", { className: "doux" }, SANS_RESEAU)), ["Montrer l'invitation", async () => {
+      let id = qui.lire();
+      if (!id) {
+        if (!nom.value.trim()) throw new Error("Écris son nom.");
+        if (responsables().some((p) => R.cleNom(p.nom) === R.cleNom(nom.value))) throw new Error("Ce nom existe déjà : choisis cette personne dans la liste, ou précise le nom.");
+        const profil = droitsChoisis.profil(), heures = droitsChoisis.heures();
+        id = R.nouvelId("per");
+        await appliquer([{ collection: "personnes", objet: Object.assign(R.nouvelleResponsable(id, 1, meta, new Date()), { nom: nom.value.trim(), qualite: qualite.lire() }) }, ...objetsAcces(id, profil, heures)]);
+      } else if (droitsDe({ id }).jusqua) await appliquer(objetsAcces(id, "garde", encore.lire()));
+      echange.invite = id;
+      await montrerCode();
+    }, "principal"]);
   }
 
   /* L'écran ne doit pas s'éteindre pendant la lecture. Sans cette fonction, rien d'autre ne change. */
@@ -17059,8 +17213,8 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     try { const v = await navigator.wakeLock.request("screen"); const avant = e.stop; e.stop = () => { if (avant) avant(); v.release().catch(() => {}); }; } catch (x) { /* facultatif */ }
   }
   async function montrerCode(bilan) {
-    const e = echange, avant = e.recu;
-    const codes = E.cadres(await E.serrer(E.paquet(doc, meta, avant, new Date(), M.VERSION, distincts())));
+    const e = echange, avant = e.recu, invite = e.invite && doc.personnes.find((p) => p.id === e.invite);
+    const codes = E.cadres(await E.serrer(E.paquet(doc, meta, avant, new Date(), M.VERSION, distincts(), invite && invite.id)));
     if (echange !== e) return;
     const toile = el("canvas", { className: "code-qr", role: "img", "aria-label": "Code à scanner avec l'autre téléphone" });
     const dessiner = (texte) => {
@@ -17073,10 +17227,10 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) c.fillRect((x + marge) * pas, (y + marge) * pas, pas, pas);
     };
     const secondes = Math.ceil(codes.length * PAUSE_CODE / 1000 * 1.5);
-    etapeEchange(avant ? "À ton tour de montrer" : "Montre ce code", el("div", { className: "pile" },
+    etapeEchange(avant ? "À ton tour de montrer" : invite ? "Invitation pour " + invite.nom : "Montre ce code", el("div", { className: "pile" },
       typeof bilan === "string" && el("p", { role: "status" }, bilan),
       toile,
-      el("p", {}, avant ? "Sur l'autre téléphone, touche « Scanner son code »." : "Sur l'autre téléphone, ouvre l'échange et touche « Scanner l'autre téléphone »."),
+      el("p", {}, avant ? "Sur l'autre téléphone, touche « Scanner son code »." : invite ? "Sur l'autre téléphone, ouvre l'app et touche « Rejoindre une famille : scanner l'invitation »." : "Sur l'autre téléphone, ouvre l'échange et touche « Scanner l'autre téléphone »."),
       codes.length > 1 && el("p", { className: "doux" }, "Le code change sans arrêt, c'est normal : " + codes.length + " images à lire, " + (secondes < 5 ? "" : "environ ") + (secondes < 5 ? "quelques secondes" : secondes < 60 ? secondes + " secondes" : Math.ceil(secondes / 60) + " minutes") + "."),
       codes.length > 300 && el("p", {}, "C'est long. Un fichier de sauvegarde sera plus rapide pour cette première fois."),
       el("p", { className: "doux" }, "Si l'autre téléphone dit « Terminé », ferme cette page. Sinon, scanne le code qu'il affiche ensuite.")),
@@ -17134,57 +17288,66 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
   }
 
   async function recevoirPaquet(recu) {
-    const r = E.recevoir(doc, meta, recu, M.VERSION), lien = E.lien(doc, recu);
-    const suite = async () => { echange.recu = recu; await integrer(r, recu, lien === "vide"); };
+    const lien = E.lien(doc, recu);
+    let r = E.recevoir(doc, meta, recu, M.VERSION);
+    const invite = lien !== "famille" && r.doc.personnes.find((p) => p.id === recu.invite && !p.suivi.supprimeLe);
+    if (lien === "vide" && !invite) throw new Error("Ce code n'est pas une invitation. Sur l'autre téléphone, un admin ouvre les réglages, puis touche « Inviter un membre ».");
+    if (lien === "autre" && invite && !R.droits(r.doc, invite.id, new Date()).reglages) throw new Error("Ce téléphone a déjà son propre suivi. Pour ne pas mélanger deux familles, cette invitation n'est pas acceptée ici. Rien n'a été modifié.");
+    const suite = async () => {
+      if (invite && lien === "autre") {
+        /* Les droits viennent de celui qui invite : ceux que ce téléphone s'était donnés ne comptent plus. */
+        r = E.recevoir(Object.assign({}, doc, { acces: [], personnes: doc.personnes.map((p) => p.id === responsable().id ? reviser(p, { supprimeLe: R.versIso(new Date()) }) : p) }), meta, recu, M.VERSION);
+      }
+      echange.recu = recu;
+      await integrer(r, recu, invite);
+    };
     if (lien !== "autre") return suite();
     const noms = (l) => new Intl.ListFormat("fr").format(l.map((x) => x.prenom)) || "aucun enfant";
     etapeEchange("Réunir deux suivis ?", el("div", { className: "pile" },
       el("p", {}, "Ces deux téléphones ont chacun commencé leur propre suivi."),
       el("p", {}, "Ici : " + noms(doc.enfants) + ". Là-bas : " + noms(recu.doc.enfants) + "."),
+      invite ? el("p", {}, "Tu es invité(e) comme " + nomComplet(invite) + ". Les droits viennent de l'autre téléphone : " + (R.droits(r.doc, invite.id, new Date()).admin ? "tu seras admin." : "tu seras responsable permanent, sans pouvoir donner des droits."))
+        : el("p", {}, "Les admins des deux suivis restent admins."),
       el("p", {}, "Les réunir garde tout ce qui est noté des deux côtés. Cela ne se défait pas : en cas de doute, fais d'abord une sauvegarde.")),
       ["Réunir", suite, "principal"]);
   }
 
   /* Écrit d'abord sur l'appareil. Les questions viennent après : rien de reçu ne peut donc se perdre. */
-  async function integrer(r, recu, rejoint) {
+  async function integrer(r, recu, invite) {
     const avant = doc, reunis = new Map((r.doc.espace.reunis || []).map((x) => [x.de, x.vers]));
     let moi = meta.personneId;
     for (let i = 0; reunis.has(moi) && i <= reunis.size; i++) moi = reunis.get(moi);
-    const m = Object.assign({}, meta, { personneId: moi, distincts: [...new Set([...distincts(), ...(recu.distincts || []).filter((x) => typeof x === "string")])].slice(-500) });
-    await garderTout(r.doc, m);
+    const m = Object.assign({}, meta, invite ? { personneId: invite.id, membre: true } : { personneId: moi }, { distincts: [...new Set([...distincts(), ...(recu.distincts || []).filter((x) => typeof x === "string")])].slice(-500) });
+    const ici = E.confirme(m, recu);
+    await garderTout(E.alleger(r.doc, ici, R.droits(r.doc, ici.personneId, new Date())), ici);
     const suite = async () => {
       for (const c of ["enfants", "personnes"]) {
         const paire = E.memesFiches(doc, c, distincts())[0];
-        if (paire) return demanderFiche(c, paire, suite);
+        if (paire && peutRegler()) return demanderFiche(c, paire, suite);
       }
       const doubles = E.doublons(avant, doc, r.nouveaux, distincts());
-      if (doubles.length) return demanderDoublons(doubles, () => finEchange(r, recu));
-      return finEchange(r, recu);
+      const apres = () => reglerGarde(recu, () => finEchange(r, recu));
+      return doubles.length && droitsDe(responsable()).noter ? demanderDoublons(doubles, apres) : apres();
     };
-    return rejoint ? demanderQui(suite) : suite();
+    if (accesFini()) {
+      const d = droitsDe(responsable()), dus = E.aRendre(doc, meta).length;
+      if (dus) return etapeEchange(d.retire ? "Accès retiré" : "Garde terminée", el("p", {}, texteDus(dus) + " Montre ton code, puis scanne encore celui du parent."), ["Montrer mon code", () => montrerCode(), "principal"]);
+      /* Retirée par un parent, et tout est rendu : une garde ne laisse rien derrière elle. */
+      if (d.retire && d.profil === "garde" && meta.membre) {
+        await toutVider();
+        return etapeEchange("Garde terminée", el("p", { role: "status" }, "✓ Tes saisies sont rendues, et les données de la famille sont effacées de ce téléphone. Merci !"));
+      }
+      return etapeEchange(d.retire ? "Accès retiré" : "Garde terminée", el("p", { role: "status" }, "✓ Tes saisies sont rendues." + (d.retire ? "" : " L'app reprendra quand un parent te redonnera des heures.")));
+    }
+    if (!invite) return suite();
+    const d = droitsDe(responsable());
+    etapeEchange("Bienvenue, " + responsable().nom, el("div", { className: "pile" },
+      el("p", {}, "Tes droits : " + droitsLus(responsable()) + "."), el("p", { className: "doux" }, PROFILS[d.profil][1])), ["Continuer", suite, "principal"]);
   }
   async function garderTout(nouveau, m) {
     try { await stockage.remplacer(nouveau, m); } catch (e) { console.error(e); throw new Error("L'enregistrement a échoué : rien n'a changé. Vérifie l'espace libre du téléphone, puis réessaie."); }
     doc = nouveau; meta = m;
     afficher();
-  }
-
-  function demanderQui(suite) {
-    const nom = el("input", { type: "text", maxLength: 40, autocomplete: "off", placeholder: "Par exemple : Mamy" });
-    const libre = champ("Ton nom", nom);
-    const qui = choix("Qui utilise ce téléphone ?", [...responsables().map((p) => [p.id, nomComplet(p)]), ["", "Quelqu'un d'autre"]], null, () => { libre.hidden = !!qui.lire(); });
-    libre.hidden = true;
-    etapeEchange("Bienvenue dans la famille", el("div", { className: "pile" }, qui.noeud, libre), ["Continuer", async () => {
-      if (!qui.noeud.querySelector("input:checked")) throw new Error("Choisis une personne.");
-      if (qui.lire()) await appliquer([], Object.assign({}, meta, { personneId: qui.lire() }));
-      else {
-        if (!nom.value.trim()) throw new Error("Écris ton nom.");
-        const id = R.nouvelId("per"), m = Object.assign({}, meta, { personneId: id });
-        await appliquer([{ collection: "personnes", objet: Object.assign(R.nouvelleResponsable(id, 1, m, new Date()), { nom: nom.value.trim() }) },
-          { collection: "acces", objet: { id: R.nouvelId("acc"), personneId: id, role: "edition", portee: "tout", fratrieIds: [], suivi: R.suiviNeuf(m, new Date()) } }], m);
-      }
-      await suite();
-    }, "principal"]);
   }
 
   function demanderFiche(collection, [a, b], suite) {
@@ -17213,13 +17376,28 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     }, "principal"]);
   }
 
+  /* Le parent vient de lire le code d'une garde : c'est le moment de redonner des heures, ou de finir. */
+  function reglerGarde(recu, suite) {
+    const p = responsables().find((x) => x.id === recu.personneId), d = p && droitsDe(p);
+    if (!d || d.profil !== "garde" || !peutRegler()) return suite();
+    const heures = heuresGarde("Heures à donner", 6), rang = (b, note) => el("section", { className: "bloc" }, b, el("p", { className: "doux" }, note));
+    const faire = (action) => () => essayer(async () => { await action(); await suite(); });
+    etapeEchange("Garde de " + p.nom, el("div", { className: "pile" },
+      el("p", { role: "status" }, "✓ Ses saisies sont reçues. " + (d.fini ? "La garde est terminée depuis le " : "La garde est prévue jusqu'au ") + quandCourt({ debut: d.jusqua }) + "."),
+      el("section", { className: "bloc" }, heures.noeud, bouton(d.fini ? "Redonner ces heures" : "Ajouter ces heures", faire(async () => { await appliquer(objetsAcces(p.id, "garde", heures.lire())); }), "principal")),
+      rang(bouton("Finir et effacer son téléphone", faire(async () => { await appliquer([{ collection: "personnes", objet: reviser(p, { supprimeLe: R.versIso(new Date()) }) }]); }), "danger"), "Retire " + p.nom + " de la famille. Quand son téléphone aura lu ton code, il effacera les données de la famille. Tu gardes toutes ses saisies.")),
+      ["Ne rien changer", async () => suite()]);
+  }
+
   function finEchange(r, recu) {
     const { ajoutes, misAJour } = r.bilan, pluriel = (n, un, plusieurs) => n + " " + (n > 1 ? plusieurs : un);
     const bilan = ajoutes || misAJour || r.enConflit.length ? "Reçu : " + [ajoutes && pluriel(ajoutes, "ajout", "ajouts"), misAJour && pluriel(misAJour, "changement", "changements"), r.enConflit.length && pluriel(r.enConflit.length, "différence", "différences")].filter(Boolean).join(", ") + "." : r.changements.length ? "Reçu : les fiches à jour." : "Rien de nouveau à recevoir.";
     const conflits = r.enConflit.map((id) => doc.evenements.find((e) => e.id === id)).filter((e) => e && e.ecartee);
     const h = recu.le ? E.decalage(recu, new Date()) : 0, sansPhoto = doc.enfants.filter((e) => e.photoEnAttente);
     const etatDe = (e) => e.suivi.supprimeLe ? "supprimé" : quandCourt(e) + ", " + enUneLigne(e);
+    const autre = doc.personnes.find((p) => p.id === recu.personneId), parti = autre && droitsDe(autre).fini && autre;
     const remarques = [
+      parti && el("p", {}, "L'accès de " + parti.nom + " est terminé : ton code ne lui envoie plus de saisies. Il confirme seulement que les siennes sont reçues."),
       conflits.length > 0 && el("p", {}, "Ces saisies ont été changées sur les deux téléphones. L'app garde une suppression, sinon le changement le plus récent. Tu peux prendre l'autre version."),
       ...conflits.map((e) => {
         const bloc = el("section", { className: "bloc" }, el("strong", {}, enfantDe(e.enfantId).prenom), el("p", {}, "Gardé : " + etatDe(e)), el("p", {}, "Autre version : " + etatDe(e.ecartee)),
@@ -17234,7 +17412,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
       sansPhoto.length > 0 && el("p", { className: "doux" }, "Une photo récente de " + new Intl.ListFormat("fr").format(sansPhoto.map((e) => e.prenom)) + " n'a pas suivi : les codes ne transportent pas les photos. Un fichier de sauvegarde le fait.")
     ].filter(Boolean);
     if (!recu.resume) return etapeEchange("Les deux suivis sont réunis", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), el("p", { className: "doux" }, "L'autre téléphone n'a pas encore ce qui est noté ici. Envoie-lui une sauvegarde de ce téléphone, ou échangez par code."), remarques));
-    if (E.pareils(doc, recu)) return etapeEchange("Terminé", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ Les deux téléphones ont les mêmes données. " + bilan), el("p", {}, "Tu peux fermer cette page sur les deux."), remarques));
+    if (E.fini(doc, meta, recu, new Date())) return etapeEchange("Terminé", el("div", { className: "pile" }, el("p", { role: "status" }, (droitsDe(responsable()).depuis ? "✓ Tes saisies sont rendues, et tu as celles de la famille. " : "✓ Les deux téléphones ont les mêmes données. ") + bilan), el("p", {}, "Tu peux fermer cette page sur les deux."), remarques));
     if (!remarques.length) return montrerCode("✓ " + bilan);
     etapeEchange("Encore une étape", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), remarques), ["Montrer mon code", () => montrerCode(), "principal"]);
   }
@@ -17246,13 +17424,16 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     reglerThemes();
     doc.enfants = R.trierEnfants(doc.enfants);
     if (vue === "fiche" && !actifs().some((e) => e.id === fiche)) vue = "accueil";
-    const accueil = vue === "accueil" && actifs().length > 0;
+    const fini = accesFini();
+    document.body.classList.toggle("fini", fini);
+    if (fini) vue = "accueil";
+    const accueil = !fini && vue === "accueil" && actifs().length > 0;
     const ecrans = { fiche: ecranFiche, historique: ecranHistorique, reglages: ecranReglages, aide: ecranAide };
-    ecran.replaceChildren(...(ecrans[vue] || (accueil ? ecranAccueil : ecranBienvenue))());
+    ecran.replaceChildren(...(fini ? ecranFini : ecrans[vue] || (accueil ? ecranAccueil : ecranBienvenue))());
     document.body.classList.toggle("plein", vue === "historique" && mode !== "liste");
     dessinerVue();
     /* Les mêmes boutons sur la fiche : là, ils ne notent que pour cet enfant, sans toucher à la sélection de l'accueil. */
-    barre.hidden = !accueil && vue !== "fiche";
+    barre.hidden = !accueil && vue !== "fiche" || !droitsDe(responsable()).noter;
     const concernes = vue === "fiche" ? [enfantDe(fiche)].filter(Boolean) : actifs();
     const boutons = [...barre.querySelectorAll("[data-genre]")];
     for (const b of boutons) {
@@ -17319,6 +17500,8 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
     afficher();
     setInterval(() => { if ((vue === "accueil" || vue === "fiche") && !feuille.open && !document.hidden && Date.now() - derniereGlisse > 3000) afficher(); }, 30000);
     verifierRappels();
+    /* La fin d'une garde bloque l'app même si un autre écran est ouvert. */
+    setInterval(() => { if (accesFini() && !document.body.classList.contains("fini") && !echange) { if (feuille.open) feuille.close(); afficher(); } }, 15000);
     setInterval(verifierRappels, 15000);
     addEventListener("resize", dessinerVue);
     I.surChangement((installee) => {

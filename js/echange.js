@@ -50,12 +50,30 @@
 
   /* ---------- Paquet ---------- */
 
-  /* « recu » : le dernier paquet de l'autre téléphone, ou null au premier code. */
-  function paquet(doc, meta, recu, maintenant, version, distincts) {
+  /* Ce qu'une garde temporaire peut voir : ce qui touche ses heures, et rien d'avant. */
+  const visible = (e, droits) => !droits.depuis || Date.parse(e.fin || e.debut) >= Date.parse(droits.depuis) || e.type === "sommeil" && !e.fin && !e.suivi.supprimeLe;
+  /* Les saisies faites sur ce téléphone, que personne n'a encore reçues. « rendu » : l'heure du dernier code dont un autre a confirmé la lecture. */
+  const aRendre = (doc, meta) => doc.evenements.filter((e) => e.suivi.appareilId === meta.appareilId && !(meta.rendu && Date.parse(e.suivi.modifieLe) <= Date.parse(meta.rendu)));
+  const confirme = (meta, recu) => recu.avec === meta.appareilId && !!recu.repond && !(meta.rendu && Date.parse(meta.rendu) >= Date.parse(recu.repond)) ? Object.assign({}, meta, { rendu: recu.repond }) : meta;
+  /* Une garde ne conserve que ce qu'elle peut voir, et ce qu'elle doit encore rendre. */
+  function alleger(doc, meta, droits) {
+    if (!droits.depuis) return doc;
+    const dus = new Set(aRendre(doc, meta).map((e) => e.id));
+    return Object.assign({}, doc, { evenements: doc.evenements.filter((e) => dus.has(e.id) || visible(e, droits)) });
+  }
+
+  /* « recu » : le dernier paquet de l'autre téléphone, ou null au premier code. « invite » : la personne qui va le rejoindre, ou null. */
+  function paquet(doc, meta, recu, maintenant, version, distincts, invite) {
     const depuis = R.versIso(+maintenant - DETAIL).slice(0, 10);
     const ignores = ignoresAvec(doc, recu);
+    /* Les droits de celui qui lira : une garde ne reçoit que ses heures, et plus rien après la fin. */
+    const lecteur = invite || recu && recu.personneId, connu = lecteur && doc.personnes.some((p) => p.id === lecteur);
+    const siens = connu ? R.droits(doc, lecteur, maintenant) : null, miens = R.droits(doc, meta.personneId, maintenant);
     let envoyer;
-    if (recu) {
+    if (siens && siens.fini) envoyer = () => false;
+    else if (siens && siens.depuis) envoyer = (e) => visible(e, siens) && !(recu && recu.liste && recu.liste[e.id] === marque(e));
+    else if (miens.depuis) { const dus = new Set(aRendre(doc, meta).map((e) => e.id)); envoyer = (e) => dus.has(e.id); }
+    else if (recu) {
       const la = new Set(ecarts(resume(doc, recu.resume.depuis), recu.resume, ignores));
       envoyer = (e) => la.has(caseDe("evenements", e, recu.resume.depuis));
     } else envoyer = (e) => Date.parse(e.suivi.modifieLe) > +maintenant - RECENT;
@@ -64,7 +82,17 @@
       enfants: doc.enfants.map((e) => Object.assign(sansPhoto(e), e.photoEnAttente ? {} : { photoCle: e.photo ? court(empreinte(e.photo)) : null })),
       evenements: doc.evenements.filter((e) => !ignores.has(e.enfantId) && envoyer(e))
     });
-    return { format: FORMAT, version, le: R.versIso(maintenant), appareilId: meta.appareilId, doc: d, resume: resume(doc, depuis), distincts: distincts || [] };
+    return Object.assign({ format: FORMAT, version, le: R.versIso(maintenant), appareilId: meta.appareilId, personneId: meta.personneId, doc: d, resume: resume(doc, depuis), distincts: distincts || [] },
+      recu && recu.le && { avec: recu.appareilId, repond: recu.le }, invite && { invite },
+      miens.depuis && { liste: Object.fromEntries(doc.evenements.map((e) => [e.id, marque(e)])) });
+  }
+
+  const marque = (e) => court(empreinte(R.stable(e)));
+
+  /* L'échange est-il terminé, vu d'ici ? Une garde n'a jamais les mêmes données que les autres : elle a fini quand ses saisies sont confirmées. */
+  function fini(doc, meta, recu, maintenant) {
+    if (R.droits(doc, meta.personneId, maintenant).depuis) return recu.avec === meta.appareilId && !aRendre(doc, meta).length;
+    return !recu.liste && pareils(doc, recu);
   }
 
   /* Remet la photo que ce téléphone connaît déjà, et note s'il en manque une. */
@@ -213,5 +241,5 @@
     };
   }
 
-  return { FORMAT, resume, pareils, paquet, recevoir, lien, estVide, avecPhotos, doublons, memesFiches, cleDe, decalage, compressible, serrer, ouvrir, versTexte, versOctets, cadres, lecteur };
+  return { FORMAT, aRendre, confirme, alleger, fini, resume, pareils, paquet, recevoir, lien, estVide, avecPhotos, doublons, memesFiches, cleDe, decalage, compressible, serrer, ouvrir, versTexte, versOctets, cadres, lecteur };
 });

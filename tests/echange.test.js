@@ -283,3 +283,46 @@ test("au hasard : les téléphones finissent toujours d'accord", async () => {
     assert.equal(R.erreurDocument(a.doc), null);
   }
 });
+
+test("une garde : seulement ses heures, ses saisies sont rendues avant tout effacement, un proche voit tout", async () => {
+  const { a, b, lea } = await famille(), g = telephone("g");
+  const vieux = a.biberon(lea, 100, 30 * H), recent = a.biberon(lea, 110, 2 * H);
+  const p = R.nouvelleResponsable("per_g", 9, a.meta, T); a.doc.personnes.push(p);
+  a.doc.acces.push({ id: "acc_g", personneId: "per_g", portee: "tout", fratrieIds: [], ...R.accesPour("garde", 4, null, T), suivi: R.suiviNeuf(a.meta, T) });
+  /* Comme l'app : fusion, confirmation, puis allègement. */
+  const passer = async (de, vers, dernier, le, invite) => {
+    const x = await transmettre(E.paquet(de.doc, de.meta, dernier, le, V, [], invite)), r = E.recevoir(vers.doc, vers.meta, x, V);
+    if (x.invite) vers.meta.personneId = x.invite;
+    vers.meta = E.confirme(vers.meta, x);
+    vers.doc = E.alleger(r.doc, vers.meta, R.droits(r.doc, vers.meta.personneId, le));
+    return x;
+  };
+  let x = await passer(a, g, null, T, "per_g");
+  assert.deepEqual(g.doc.evenements.map((e) => e.id), [recent]);
+  assert.ok(!x.doc.evenements.some((e) => e.id === vieux));
+  const mien = g.biberon(lea, 77, -H);
+  assert.deepEqual(E.aRendre(g.doc, g.meta).map((e) => e.id), [mien]);
+  /* Même un premier code ordinaire, qui contient deux jours, ne laisse rien de vieux. */
+  await passer(a, g, null, T + 2 * H);
+  assert.equal(g.evt(vieux), undefined); assert.ok(g.evt(mien));
+  assert.equal(E.aRendre(g.doc, g.meta).length, 1);
+  /* La garde est finie : elle rend quand même, le parent confirme, et ne lui envoie plus rien. */
+  a.biberon(lea, 55, -4 * H);
+  x = await passer(g, a, null, T + 5 * H);
+  assert.ok(a.evt(mien)); assert.ok(a.evt(vieux)); assert.equal(a.vus().length, 4);
+  assert.equal(E.fini(a.doc, a.meta, x, T + 5 * H), false);
+  x = await passer(a, g, x, T + 5 * H);
+  assert.equal(x.doc.evenements.length, 0);
+  assert.equal(E.aRendre(g.doc, g.meta).length, 0);
+  assert.equal(E.fini(g.doc, g.meta, x, T + 5 * H), true);
+  /* Un parent redonne des heures : les dernières saisies arrivent, les anciennes partent. */
+  const i = a.doc.acces.findIndex((y) => y.id === "acc_g");
+  a.doc.acces[i] = R.reviser(a.doc.acces[i], R.accesPour("garde", 3, a.doc.acces[i], T + 20 * H), a.meta, T + 20 * H);
+  const neuf = a.biberon(lea, 66, -19 * H);
+  x = await passer(g, a, null, T + 20 * H); await passer(a, g, x, T + 20 * H);
+  assert.deepEqual(g.vus().map((e) => e.id), [neuf]);
+  assert.equal(R.droits(g.doc, "per_g", T + 21 * H).fini, false);
+  /* L'autre parent a tout, y compris ce que la garde a noté. */
+  await echanger(a, b);
+  assert.ok(b.evt(mien)); assert.deepEqual(etat(a), etat(b));
+});

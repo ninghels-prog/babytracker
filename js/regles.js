@@ -78,6 +78,29 @@
     return oui.length ? oui : ici;
   }
 
+  /* Les droits types. « permanent » : tout, sauf donner des droits. « proche » : tout voir et tout noter, sans les réglages.
+     « garde » : les dernières heures seulement, pendant une durée fixée. « lecture » : tout voir, sans noter.
+     Un accès sans précision, d'avant 0.37.0, est celui d'un proche. */
+  const PROFILS = ["admin", "permanent", "proche", "garde", "lecture"];
+  const HEURES_GARDE = 6;
+  const profilDe = (a) => a.role === "admin" ? "admin" : a.role === "lecture" ? "lecture" : a.jusqua ? "garde" : a.reglages ? "permanent" : "proche";
+  /* Ce qu'il faut écrire dans « acces ». Prolonger une garde en cours garde son début ; après la fin, la vue repart des dernières heures. */
+  function accesPour(profil, heures, actuel, maintenant) {
+    const suite = actuel && actuel.jusqua && Date.parse(actuel.jusqua) > +maintenant;
+    return Object.assign({ role: { admin: "admin", lecture: "lecture" }[profil] || "edition", reglages: profil === "permanent", jusqua: null, depuis: null },
+      profil === "garde" && { jusqua: versIso((suite ? Date.parse(actuel.jusqua) : +maintenant) + heures * HEURE), depuis: suite && actuel.depuis || versIso(+maintenant - HEURES_GARDE * HEURE) });
+  }
+  /* « fini » : la durée est écoulée, ou la personne a été retirée. */
+  function droits(doc, personneId, maintenant) {
+    const p = doc.personnes.find((x) => x.id === personneId);
+    const a = doc.acces.filter((x) => x.personneId === personneId).sort((x, y) => PROFILS.indexOf(profilDe(x)) - PROFILS.indexOf(profilDe(y)))[0];
+    const la = p && !p.suivi.supprimeLe;
+    const profil = la && admins(doc).some((x) => x.id === personneId) ? "admin" : a ? profilDe(a) : "proche";
+    const jusqua = profil === "garde" ? a.jusqua : null;
+    return { profil, admin: la && profil === "admin" || false, reglages: la && ["admin", "permanent"].includes(profil) || false, noter: profil !== "lecture", jusqua, depuis: profil === "garde" ? a.depuis || null : null,
+      retire: !la, fini: !la || !!jusqua && Date.parse(jusqua) <= +maintenant };
+  }
+
   /* Une personne responsable. « allaite » : vrai, faux ou null (non précisé), au choix de chacun.
      « qualite » : un mot libre (« Mamy », « Babysitter »…) ou null. Il s'affiche, et ne change rien d'autre. */
   function nouvelleResponsable(id, numero, meta, maintenant) {
@@ -541,7 +564,7 @@
           (e.habitudes !== undefined && (!Array.isArray(e.habitudes) || !e.habitudes.every(habitudeValide))) || !["actif", "archive"].includes(e.statut) || !suiviOk(e.suivi)) return non;
       for (const j of [e.dateNaissance, e.datePrevue]) if (j !== null && !jourValide(j)) return non;
     }
-    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
+    for (const a of doc.acces) if (typeof a.personneId !== "string" || !ROLES.includes(a.role) || [a.jusqua, a.depuis].some((x) => ![undefined, null].includes(x) && !dateValide(x)) || (a.suivi !== undefined && !suiviOk(a.suivi))) return non;
     for (const p of doc.personnes) if (typeof p.nom !== "string" || !p.nom.trim() || ![null, true, false].includes(p.allaite) ||
       ![undefined, null].includes(p.qualite) && (typeof p.qualite !== "string" || !p.qualite.trim() || p.qualite.length > 40) || !suiviOk(p.suivi)) return non;
     for (const m of doc.soins) {
@@ -737,5 +760,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, stable, sansEnfant, memeFamille, reunir, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, droits, PROFILS, accesPour, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, stable, sansEnfant, memeFamille, reunir, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });

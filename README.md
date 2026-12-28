@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.36.0
+# BabyTracker Multi, version 0.37.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -102,6 +102,10 @@ Depuis 0.36.0, pour l'échange entre téléphones : `suivi.versions` compte les 
 `ecartee` garde l'autre version d'une saisie changée des deux côtés ; `espace.reunis` (`de`, `vers`) relie deux fiches du même enfant ou de la même personne ;
 `espace.anciens` garde les identifiants des suivis réunis ; `photoEnAttente` signale une photo que les codes n'ont pas transportée.
 Une fusion donne le même résultat sur les deux téléphones, quel que soit celui qui commence.
+Depuis 0.37.0 : droits types dans `acces` (`role` `admin`, `edition` ou `lecture`, `reglages` pour un responsable permanent, `jusqua` et `depuis` pour une garde).
+Un nouveau téléphone rejoint une famille avec une invitation, qui fixe la personne et ses droits. Une garde ne reçoit que ce qui suit `depuis`, et `meta.rendu` retient
+ce qu'un autre téléphone a confirmé avoir reçu. Ces droits organisent l'usage, ce n'est pas une protection : les données ne sont pas chiffrées, un retrait n'arrive qu'au
+prochain échange, et la fin d'une garde suit l'heure du téléphone.
 La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
 Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
 

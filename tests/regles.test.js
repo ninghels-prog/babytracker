@@ -510,3 +510,24 @@ test("hygiène : au moins un geste connu, une seule fois chacun", () => {
   for (const faux of [e([]), e(["bain", "bain"]), e(["pieds"]), e(["bain"], 0), { ...e([]), details: { minutes: null } }]) assert.ok(R.erreurEvenement(faux));
   assert.deepEqual(R.logosDe(e(["bain", "yeux"])), ["bain", "yeux"]);
 });
+
+test("droits types : ce que chacun peut faire, et la fin d'une garde", () => {
+  const { doc, meta: m } = R.documentVide(T), moi = doc.personnes[0].id, H = 3600000, d = (id, h = 0) => R.droits(doc, id, +T + h * H);
+  doc.personnes.push(R.nouvelleResponsable("per_2", 2, m, T));
+  assert.equal(d(moi).profil, "admin"); assert.equal(d("per_2").profil, "proche");
+  const a = { id: "acc_2", personneId: "per_2", portee: "tout", fratrieIds: [], role: "edition", suivi: R.suiviNeuf(m, T) };
+  doc.acces.push(a);
+  const lire = (p) => { Object.assign(a, R.accesPour(p, 4, null, T)); assert.equal(R.erreurDocument(doc), null); const x = d("per_2"); return [x.profil, x.admin, x.reglages, x.noter, !!x.jusqua, x.fini]; };
+  assert.deepEqual(lire("admin"), ["admin", true, true, true, false, false]);
+  assert.deepEqual(lire("permanent"), ["permanent", false, true, true, false, false]);
+  assert.deepEqual(lire("proche"), ["proche", false, false, true, false, false]);
+  assert.deepEqual(lire("lecture"), ["lecture", false, false, false, false, false]);
+  assert.deepEqual(lire("garde"), ["garde", false, false, true, true, false]);
+  assert.equal(a.depuis, R.versIso(+T - 6 * H)); assert.equal(d("per_2", 3.9).fini, false); assert.equal(d("per_2", 4).fini, true);
+  /* Prolonger pendant la garde ajoute des heures ; après la fin, la vue repart. */
+  const plus = R.accesPour("garde", 2, a, +T + H); assert.equal(plus.jusqua, R.versIso(+T + 6 * H)); assert.equal(plus.depuis, a.depuis);
+  const neuve = R.accesPour("garde", 2, a, +T + 48 * H); assert.equal(neuve.jusqua, R.versIso(+T + 50 * H)); assert.equal(neuve.depuis, R.versIso(+T + 42 * H));
+  a.jusqua = "bientôt"; assert.ok(R.erreurDocument(doc));
+  Object.assign(a, R.accesPour("permanent")); doc.personnes[1] = R.reviser(doc.personnes[1], { supprimeLe: R.versIso(T) }, m, T);
+  assert.equal(d("per_2").fini, true); assert.equal(d("per_2").reglages, false); assert.equal(d("inconnu").fini, true);
+});
