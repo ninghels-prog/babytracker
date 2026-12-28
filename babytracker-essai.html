@@ -423,6 +423,12 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .rang-boutons.egaux .bouton { flex: 1 1 128px; padding-inline: 6px; }
 .logo.l-pot { fill: var(--vert); } .logo.l-pot .trace { stroke: var(--vert); }
 .enfant { transition: transform .15s; } .enfant.appui { transform: scale(.97); transition: transform .5s; } @media (prefers-reduced-motion: reduce) { .enfant, .enfant.appui { transform: none; transition: none; } }
+.logo:is(.l-toilette, .l-cheveux, .l-visage, .l-yeux, .l-nez, .l-oreilles, .l-dents, .l-ongles, .l-genitales, .l-nombril, .l-creme) { fill: var(--bleu); }
+.logo:is(.l-toilette, .l-cheveux, .l-visage, .l-yeux, .l-nez, .l-oreilles, .l-dents, .l-ongles, .l-genitales, .l-nombril, .l-creme) .trace { stroke: var(--bleu); }
+/* Sept boutons ne tiennent pas en une ligne sur un téléphone : le logo passe à côté du mot, sur deux lignes. */
+@media (max-width: 599px) { .actions .rang.serre { flex-wrap: wrap; } .actions .rang.serre .saisie { flex: 1 1 22%; max-width: none; min-height: 52px; gap: 1px; font-size: .8rem; } .actions .rang.serre .logos { height: 24px; } .actions .rang.serre .logos svg:only-child { width: 23px; height: 23px; } }
+.legende.themes { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 10px; } .themes .puce-logo[aria-pressed="false"] { opacity: .6; border-style: dashed; } .themes .puce-logo[aria-pressed="false"] span { text-decoration: line-through; }
+.theme { padding: 8px 12px; } .theme > .coche { font-weight: 600; } .sous-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 8px; padding-left: 6px; } .theme .logo { flex: none; }
 </style>
 <script>
 /* L'ambiance de l'app : le fond, et le mode clair ou sombre.
@@ -524,10 +530,12 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const VERSION_FORMAT = 2;
   const COLLECTIONS = ["fratries", "enfants", "personnes", "acces", "appareils", "soins", "evenements"];
   const COULEURS = ["orange", "bleu", "vert", "violet", "rose", "ocre"];
-  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot"];
+  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot", "hygiene"];
   /* Absent : couches. « jour » : propre le jour, couche la nuit. « propre » : plus de suivi des pipis et des cacas, sans rien effacer. */
   const PROPRETES = ["pot", "jour", "propre"];
   const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "bain", "ecran", "autre"];
+  /* Une même toilette peut avoir plusieurs gestes. Le bain était une activité de loisir en 0.34.0 : ces saisies restent valables et comptent ici. */
+  const HYGIENE = ["bain", "toilette", "cheveux", "visage", "yeux", "nez", "oreilles", "dents", "ongles", "genitales", "nombril", "creme"];
   /* Mesures gardées en nombres entiers : grammes et millimètres. [plus petite valeur, plus grande, message] */
   const MESURES = {
     poids: [300, 150000, "Écris le poids en kilos, par exemple 4,25."],
@@ -541,6 +549,27 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const ETAPES = ["sourire", "rire", "retourne", "assis", "quatrepattes", "debout", "pas", "mot", "dent", "repas", "nuit", "coiffeur", "baignade", "creche", "autre"];
   /* Ce qu'on observe, sans l'interpréter. */
   const HUMEURS = ["joyeux", "rit", "calme", "calin", "fatigue", "agite", "boude", "pleure"];
+  /* Ce qu'on peut choisir de suivre. « principaux » : sans aucun d'eux, le thème n'a plus rien à noter. « suite » : ce qui n'a pas son propre réglage. */
+  const THEMES = {
+    repas: { principaux: ["tetee", "biberon"], details: ["rot", "marque"] },
+    couche: { principaux: ["pipi", "caca"], details: ["peau"], suite: ["lange", "pot"] },
+    sommeil: { principaux: ["sommeil"] },
+    hygiene: { principaux: HYGIENE },
+    loisir: { principaux: ACTIVITES.filter((a) => a !== "bain") },
+    humeur: { principaux: HUMEURS },
+    soin: { principaux: ["temperature", "medicament", "soin"] },
+    grandir: { principaux: ["visite", "etape"] }
+  };
+  const THEME_DE = {};
+  for (const [t, x] of Object.entries(THEMES)) for (const c of [...x.principaux, ...(x.details || []), ...(x.suite || [])]) THEME_DE[c] = t;
+  /* « caches » : la liste de ce qu'on ne suit pas, « theme:repas » ou « rot ». Une nouveauté de l'app se voit donc d'abord. */
+  const themeSuivi = (caches, theme) => !caches.includes("theme:" + theme) && THEMES[theme].principaux.some((c) => !caches.includes(c));
+  const suivi = (caches, cle) => themeSuivi(caches, THEME_DE[cle]) && !caches.includes(cle);
+  /* Une saisie se voit si une des choses qu'elle note est suivie. Un repas dépend de son type : le rot seul ne suffit pas. */
+  function evenementSuivi(caches, e) {
+    const l = logosDe(e);
+    return estRepas(e) ? suivi(caches, l[0]) : l.length ? l.some((c) => suivi(caches, c)) : suivi(caches, "lange");
+  }
   const HEURE = 3600000;
   const JOUR = 24 * HEURE;
 
@@ -702,7 +731,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   /* Habitudes choisies par les parents : « après X, prévoir Y », « prévoir Y à tel moment », ou les deux. L'app rappelle, elle ne conseille pas.
      Une habitude attend dès que X est fini, jusqu'à ce que Y soit noté, ou pendant trois heures au plus. */
-  const HABITUDES = ["repas", "sommeil", "couche", "loisir"];
+  const HABITUDES = ["repas", "sommeil", "couche", "hygiene", "loisir"];
   const DELAI_HABITUDE = 3 * HEURE;
   const habitudeValide = (h) => !!h && HABITUDES.includes(h.prevoir) && (!h.apres || HABITUDES.includes(h.apres) && h.apres !== h.prevoir) && (!h.moment || MOMENTS.includes(h.moment)) && !!(h.apres || h.moment);
   const memeHabitude = (a, b) => (a.apres || null) === (b.apres || null) && a.prevoir === b.prevoir && (a.moment || null) === (b.moment || null);
@@ -715,7 +744,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       if (!h.apres) return !noteDans(evenements, enfant.id, h.prevoir, p, maintenant);
       const x = dernier(evenements, enfant.id, est(h.apres));
       if (!x || x.type === "sommeil" && !x.fin) return false;
-      const fini = x.fin ? Date.parse(x.fin) : debut(x) + (x.type === "loisir" ? x.details.minutes || 0 : 0) * 60000;
+      const fini = x.fin ? Date.parse(x.fin) : debut(x) + (x.type === "loisir" || x.type === "hygiene" ? x.details.minutes || 0 : 0) * 60000;
       if (+maintenant < fini || +maintenant >= fini + DELAI_HABITUDE) return false;
       const y = dernier(evenements, enfant.id, est(h.prevoir));
       return !y || debut(y) < debut(x) && !(y.type === "sommeil" && !y.fin);
@@ -836,6 +865,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     if (["sommeil", "temperature", "medicament", "soin", "visite", "etape"].includes(e.type)) return [e.type];
     if (e.type === "loisir") return [d.activite];
     if (e.type === "humeur") return [d.humeur];
+    if (e.type === "hygiene") return d.gestes;
     if (e.type === "pot") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["pot"];
     if (e.type === "couche") return [d.urine && "pipi", d.selles && "caca", (d.posterieurRougeur > 0 || d.posterieurBoutons > 0) && "peau"].filter(Boolean);
     return [e.type === "biberon" ? "biberon" : "tetee", d.rot === "oui" && "rot"].filter(Boolean);
@@ -846,7 +876,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function bilanEntre(evenements, de, a, maintenant) {
     const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, pot: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
     r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
-    for (const k of [...ACTIVITES, ...HUMEURS]) r[k] = 0;
+    for (const k of [...ACTIVITES, ...HYGIENE, ...HUMEURS]) r[k] = 0;
     for (const e of evenements) {
       if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
       for (const l of logosDe(e)) if (l !== "pot") r[l]++;
@@ -973,6 +1003,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       if (d.cle === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Écris le nom de ce moment.";
     }
     if (e.type === "humeur" && !HUMEURS.includes(d.humeur)) return "Choisis une humeur.";
+    if (e.type === "hygiene") {
+      if (!Array.isArray(d.gestes) || !d.gestes.length || new Set(d.gestes).size !== d.gestes.length || d.gestes.some((x) => !HYGIENE.includes(x))) return "Choisis au moins une chose.";
+      if (d.minutes !== null && !entier(d.minutes, 1, 180)) return "La durée du bain va de 1 à 180 minutes. Laisse à zéro si tu ne veux pas la noter.";
+    }
     if (e.type === "loisir") {
       if (!ACTIVITES.includes(d.activite)) return "Choisis une activité.";
       if (d.activite === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Indique le nom de l'activité.";
@@ -1131,7 +1165,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });
 </script>
 <script>
@@ -1181,7 +1215,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 (function (racine) {
   "use strict";
   /* À changer à chaque publication, avec VERSION dans sw.js : un test vérifie qu'ils sont identiques. */
-  const VERSION = "0.34.0";
+  const VERSION = "0.35.0";
   const PREFIXE = "babytracker-multi-";
   const CLE = "babytracker-mise-a-jour";
   const DELAI = 45000;
@@ -1556,7 +1590,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     autre: [[660, 660, 0, 0.22, 0.5, "sine"]],
     rappel: [[784, 784, 0, 0.3, 0.6, "sine"], [988, 988, 0.22, 0.45, 0.55, "sine"]]
   };
-  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["bain", "Bain"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Le reste"]];
+  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["bain", "Bain, toilette"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite, hygiène"], ["etape", "Moment important"], ["autre", "Le reste"]];
   const FORCE = 0.35, estBruit = (cle) => Bruits.NOMS.includes(cle), connu = (cle) => estBruit(cle) || Object.hasOwn(NOTES, cle);
 
   let choix = {};
@@ -1575,6 +1609,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     if (e.type === "biberon" || e.type === "allaitement") return ["repas", d.rot === "oui" && "rot"].filter(Boolean);
     if (e.type === "humeur") return [["joyeux", "rit"].includes(d.humeur) ? "rires" : ["pleure", "boude"].includes(d.humeur) ? "pleurs" : "autre"];
     if ((e.type === "loisir" && d.activite === "bain") || (e.type === "etape" && d.cle === "baignade") || (["loisir", "soin"].includes(e.type) && /(^|[^\p{L}])bains?($|[^\p{L}])/iu.test(d.nom || ""))) return ["bain"];
+    /* De l'eau pour ce qui se lave, la note des soins pour le reste. */
+    if (e.type === "hygiene") return [d.gestes.some((g) => ["bain", "toilette", "cheveux", "visage", "genitales"].includes(g)) ? "bain" : "soin"];
     return [["sommeil", "loisir", "etape"].includes(e.type) ? e.type : "soin"];
   }
 
@@ -1742,6 +1778,15 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     n.append(...enfants);
     return n;
   }
+  /* Ce que cet appareil suit. Un thème retiré disparaît de l'écran, et ses saisies restent enregistrées. */
+  const caches = () => meta && Array.isArray(meta.caches) ? meta.caches : [];
+  const vu = (cle) => R.suivi(caches(), cle), themeVu = (theme) => R.themeSuivi(caches(), theme);
+  const montre = (e) => R.evenementSuivi(caches(), e);
+  /* Une habitude relie des genres, qui portent les noms des thèmes. */
+  const habitudeVue = (h) => themeVu(h.prevoir) && (!h.apres || themeVu(h.apres));
+  const enfantVu = (enfant) => Object.assign({}, enfant, { habitudes: habitudesDe(enfant).filter(habitudeVue) });
+  const prevusDe = (enfant, maintenant) => R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant).filter((x) => vu(x.soin.genre));
+  const logosGenre = (genre) => { const l = LOGOS_GENRE[genre].filter(vu); return l.length ? l : ((R.THEMES[genre] || {}).principaux || []).filter(vu).slice(0, 1); };
   const actifs = () => doc.enfants.filter((e) => e.statut === "actif");
   const responsables = () => doc.personnes.filter((p) => !p.suivi.supprimeLe);
   const responsable = () => doc.personnes.find((p) => p.id === meta.personneId) || responsables()[0];
@@ -2033,11 +2078,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const reste = nombre("Reste dans le biberon" + suite + " (ml)", source ? d.mlProposes - d.mlBus : 0, 10, calcul, true);
     const lait = choixLait(source ? nomDe(LAITS, d.lait) && d.lait : laitPropose, () => { montrerLait(); calcul(); });
     const derniereMarque = R.dernier(doc.evenements, enfant.id, (e) => e.type === "biberon" && e.details.lait === "artificiel" && !!e.details.marque);
-    const marque = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: (source ? d.marque : derniereMarque && derniereMarque.details.marque) || "" });
+    const marque = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: (source ? d.marque : vu("marque") && derniereMarque && derniereMarque.details.marque) || "" });
     const liste = el("datalist", { id: R.nouvelId("marques") }, marquesConnues().map((m) => el("option", { value: m })));
     marque.setAttribute("list", liste.id);
     const zoneMarque = el("div", {}, champ("Marque de lait" + suite + " (facultatif)", marque), liste);
-    const montrerLait = () => { zoneMarque.hidden = lait.lire() !== "artificiel"; };
+    const montrerLait = () => { zoneMarque.hidden = lait.lire() !== "artificiel" || !vu("marque"); };
     return {
       choixDuLait: el("div", { className: "pile" }, lait.noeud, zoneMarque),
       noeud: el("div", { className: "avec-biberon" }, dessin.noeud, el("div", { className: "pile" }, prepare.noeud, reste.noeud, bu)),
@@ -2061,7 +2106,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const propose = R.repasPropose(enfant, responsable().allaite, R.dernier(doc.evenements, enfant.id, R.estRepas), dernierBib);
     const autreLait = (l) => l === "maternel" ? "artificiel" : "maternel";
     const t = sein ? sein.details : {};
-    const regle = existant ? null : R.repasRegle(enfant, responsable().allaite);
+    /* Un seul des deux est suivi : il est choisi d'avance. Un enfant noté « non allaité » garde le biberon. */
+    const sansBiberon = !vu("biberon") && !bibs.length && enfant.allaite !== false;
+    const regle = existant ? null : sansBiberon ? "allaitement" : !vu("tetee") ? "biberon" : R.repasRegle(enfant, responsable().allaite);
     let pret = false, avecBiberon = bibs.length > 0 || regle === "biberon", avecTetee = !!sein || regle === "allaitement", second = bibs.length > 1;
     const suivre = () => { if (pret) actualiser(); };
 
@@ -2100,7 +2147,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const sansDetail = !!sein && !gauche.choisi() && !droite.choisi() && ressenti.lire() === null;
     const teteeActive = () => sansDetail || gauche.choisi() || droite.choisi() || ressenti.lire() !== null;
     /* Enfant noté « non allaité » : la tétée n'est plus proposée, sauf pour corriger une ancienne saisie. */
-    const sansTetee = enfant.allaite === false && !sein;
+    const sansTetee = (enfant.allaite === false || !vu("tetee")) && !sein;
 
     const rappel = !existant && dernierBib && bouton(dernierBib.details.mlProposes + " ml, comme la dernière fois", () => { un.prepare.ecrire(dernierBib.details.mlProposes); un.demarrer(); });
     const plusSecond = bouton("Ajouter un second biberon", () => { second = true; deux.lait.ecrire(autreLait(un.lait.lire())); deux.demarrer(); actualiser(); });
@@ -2119,6 +2166,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const boutonT = el("button", { type: "button", className: "puce-logo", onclick: garder(false) }, logo("tetee", 30), "Tétée");
     const aussi = lien("", () => { avecBiberon = avecTetee = true; actualiser(); });
     const rot = choix("Rot (facultatif)", [["", "Non noté"], ["oui", "Fait"], ["non", "Pas de rot"]], (parties.map((e) => e.details.rot).find(Boolean)) || "");
+    rot.noeud.hidden = !vu("rot");
     const regurgite = coche("A régurgité", parties.some((e) => e.details.regurgite));
     const suite = el("div", { className: "pile" }, rot.noeud, regurgite.noeud);
 
@@ -2137,7 +2185,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       for (const [c, nom] of [[gauche, "gauche"], [droite, "droit"]]) { c.rang.hidden = !ordre; c.rang.textContent = ordre === nom ? "1" : "2"; }
       infosSeins.hidden = !gauche.choisi() && !droite.choisi();
       suite.hidden = !avecBiberon && !avecTetee;
-      aussi.hidden = sansTetee || avecBiberon === avecTetee;
+      aussi.hidden = sansTetee || sansBiberon || avecBiberon === avecTetee;
       aussi.textContent = avecBiberon ? "Ajouter aussi une tétée" : "Ajouter aussi un biberon";
       if (rappel) rappel.hidden = un.actif();
       un.deplier(un.actif());
@@ -2152,12 +2200,12 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return {
       sources: parties,
       note: parties.map((e) => e.note).filter(Boolean).join(" ; "),
-      noeud: el("div", { className: "pile" }, !sansTetee && el("div", { className: "types-repas", role: "group", "aria-label": "Quel repas ?" }, boutonB, boutonT), fT, fB, aussi, suite),
+      noeud: el("div", { className: "pile" }, !sansTetee && !sansBiberon && el("div", { className: "types-repas", role: "group", "aria-label": "Quel repas ?" }, boutonB, boutonT), fT, fB, aussi, suite),
       /* Un enfant non allaité garde son lait et ne reçoit pas de tétée : on ne lui copie que les quantités. */
       copierVers(autre) { autre.recevoir({ un, deux, second, avecBiberon, avecTetee, gauche, droite, premier }); },
       recevoir(o) {
         second = o.second;
-        if (!sansTetee) { avecBiberon = o.avecBiberon; avecTetee = o.avecTetee; }
+        if (!sansTetee && !sansBiberon) { avecBiberon = o.avecBiberon; avecTetee = o.avecTetee; }
         /* Le lait réglé dans la fiche de l'enfant et sa marque ne sont pas remplacés. */
         const avecLait = !sansTetee && !enfant.laitDefaut;
         o.un.copier(un, avecLait); o.deux.copier(deux, avecLait);
@@ -2185,9 +2233,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   function detailsCouche(enfant, existant) {
     const d = existant ? existant.details : {};
-    const urine = coche("Urine", existant ? d.urine : true);
+    /* Ce qui n'est pas suivi garde sa valeur quand on corrige, sans être montré. */
+    const urine = coche("Urine", existant ? d.urine : vu("pipi"));
     const quantite = jauge("Quantité d'urine (facultatif)", d.quantiteUrine, goutte(16), goutte(38));
-    const selles = coche("Selles", d.selles);
+    const selles = coche("Selles", existant ? d.selles : !vu("pipi"));
     const quantiteSelles = jauge("Quantité de selles (facultatif)", d.quantiteSelles, caca(16), caca(38));
     const aspect = choix("Aspect des selles", [["", "Non précisé"], ["liquide", "Liquide"], ["molle", "Molle"], ["dure", "Dure"]], d.aspect || "");
     const zone = zonePeau(140);
@@ -2199,7 +2248,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       el("summary", {}, "Aspect du postérieur (facultatif)"),
       el("div", { className: "pile" }, el("div", { className: "apercu" }, zone.noeud), rougeur.noeud, boutons.noeud,
         el("p", { className: "doux" }, "Tu notes ce que tu vois. L'app ne pose aucun diagnostic : en cas de doute, demande un avis médical.")));
-    const voir = () => { aspect.noeud.hidden = quantiteSelles.noeud.hidden = !selles.lire(); quantite.noeud.hidden = !urine.lire(); };
+    const voir = () => { aspect.noeud.hidden = quantiteSelles.noeud.hidden = !selles.lire() || !vu("caca"); quantite.noeud.hidden = !urine.lire() || !vu("pipi"); };
+    urine.noeud.hidden = !vu("pipi"); selles.noeud.hidden = !vu("caca"); posterieur.hidden = !vu("peau");
     urine.noeud.addEventListener("change", voir);
     selles.noeud.addEventListener("change", voir);
     voir();
@@ -2246,8 +2296,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   const METHODES = { rectale: "Rectale", aisselle: "Aisselle", oreille: "Oreille", front: "Front" };
   function detailsPot(existant) {
-    const d = existant && existant.type === "pot" ? existant.details : { urine: true };
+    const d = existant && existant.type === "pot" ? existant.details : { urine: vu("pipi"), selles: !vu("pipi") };
     const urine = coche("Urine", d.urine), selles = coche("Selles", d.selles);
+    urine.noeud.hidden = !vu("pipi"); selles.noeud.hidden = !vu("caca");
     return { champs: { urine, selles }, noeud: el("div", { className: "pile" }, urine.noeud, selles.noeud, el("p", { className: "doux" }, "Décoche tout pour noter un essai sans résultat.")),
       lire: () => ({ type: "pot", details: { urine: urine.lire(), selles: selles.lire() } }) };
   }
@@ -2301,10 +2352,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const GENRES = { medicament: "Médicament", soin: "Soin" };
   /* La page Soin commence par une question commune à tous les enfants choisis. La suite dépend de la réponse. */
   function typesSoin(auChangement) {
-    let type = null;
-    const boutons = [["temperature", "Température"], ["medicament", GENRES.medicament], ["soin", GENRES.soin]].map(([cle, nom]) => [cle, el("button", { type: "button", className: "puce-logo", "aria-pressed": "false",
+    const offerts = [["temperature", "Température"], ["medicament", GENRES.medicament], ["soin", GENRES.soin]].filter(([cle]) => vu(cle));
+    let type = offerts.length === 1 ? offerts[0][0] : null;
+    const boutons = offerts.map(([cle, nom]) => [cle, el("button", { type: "button", className: "puce-logo", "aria-pressed": String(cle === type),
       onclick: () => { if (type === cle) return; type = cle; for (const [c, b] of boutons) b.setAttribute("aria-pressed", String(c === cle)); auChangement(); } }, logo(cle, 30), nom)]);
-    return { noeud: el("div", { className: "types-repas trois", role: "group", "aria-label": "Que notes-tu ?" }, boutons.map(([, b]) => b)), lire: () => type };
+    return { noeud: el("div", { className: "types-repas" + (offerts.length > 2 ? " trois" : ""), hidden: offerts.length < 2, role: "group", "aria-label": "Que notes-tu ?" }, boutons.map(([, b]) => b)), lire: () => type };
   }
   function detailsPageSoin(enfant, existant, deplie, prerempli, types) {
     if (!types) return detailsSoin(enfant, existant, deplie, prerempli);
@@ -2439,11 +2491,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   /* L'évolution : les valeurs notées, avec l'écart depuis la fois d'avant. Aucune courbe de référence, aucun avis. */
   function ouvrirEvolution(enfant) {
-    const cles = [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE)], etapes = R.etapesDe(doc.evenements, enfant.id);
+    const cles = [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE)], etapes = vu("etape") ? R.etapesDe(doc.evenements, enfant.id) : [];
     const rang = (e, valeur, suite) => el("button", { type: "button", className: "ligne-courte dates", onclick: () => corriger(e) }, el("time", {}, jourCourt(e.debut)), el("span", {}, el("strong", {}, valeur), suite && " ", suite && el("span", { className: "doux" }, suite)));
     ouvrirDetail("Grandir : " + enfant.prenom, el("div", { className: "pile" },
       etapes.length > 0 && el("section", {}, el("h2", {}, "Moments importants"), etapes.map((e) => rang(e, nomEtape(e), e.note))),
-      cles.map((cle) => {
+      vu("visite") && cles.map((cle) => {
         const l = R.historiqueMesure(doc.evenements, enfant.id, cle);
         const ecart = (i) => { if (!MESURES[cle] || !l[i + 1]) return ""; const n = l[i].details[cle] - l[i + 1].details[cle]; return n === 0 ? "pareil" : (n > 0 ? "+" : "−") + (cle === "poids" ? nombreLu(Math.abs(n), 0) + " g" : mesureLue(cle, Math.abs(n))); };
         return l.length > 0 && el("section", {}, el("h2", {}, nomVisite(cle)), l.map((e, i) => rang(e, valeurVisite(cle, e.details), ecart(i))));
@@ -2493,18 +2545,19 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const memeJour = p && t && jourCourt(p.debut) === jourCourt(t.debut);
     const mesures = memeJour ? [mesureLue("poids", p.details.poids) + ", " + mesureLue("taille", t.details.taille), p] : null;
     const rang = (dessin, fort, doux) => el("p", { className: "fait" }, dessin, el("span", {}, el("strong", {}, fort), " ", el("span", { className: "doux" }, doux)));
-    return el("section", { className: "bloc" }, el("h2", {}, "Grandir"),
+    return themeVu("grandir") && el("section", { className: "bloc" }, el("h2", {}, "Grandir"),
       mesures ? rang(logo("visite", 20), mesures[0], "le " + jourCourt(p.debut)) : [["poids", p], ["taille", t]].map(([cle, e]) => e && rang(logo("visite", 20), mesureLue(cle, e.details[cle]), "le " + jourCourt(e.debut))),
       rdv && rang(logo("visite", 20), "Prochain rendez-vous", jourLong(new Date(rdv + "T12:00"))),
       etape && rang(dessinEtape(etape.details.cle, 20), nomEtape(etape), "le " + jourCourt(etape.debut)),
-      el("div", { className: "rang-boutons egaux" }, bouton("Visite médicale", () => ouvrirSaisie("visite", null, false, null, enfant)), bouton("Moment important", () => ouvrirSaisie("etape", null, false, null, enfant))),
+      el("div", { className: "rang-boutons egaux" }, vu("visite") && bouton("Visite médicale", () => ouvrirSaisie("visite", null, false, null, enfant)), vu("etape") && bouton("Moment important", () => ouvrirSaisie("etape", null, false, null, enfant))),
       (visites.length > 0 || etape) && lien("Voir l'évolution et les moments", () => ouvrirEvolution(enfant)));
   }
 
   function detailsHumeur(existant) {
     let humeur = existant ? existant.details.humeur : "";
-    const puces = R.HUMEURS.map((h) => el("button", { type: "button", className: "puce-logo", onclick: () => { humeur = h; suivre(); } }, logo(h, 28), LOGOS[h][0]));
-    const suivre = () => puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.HUMEURS[i] === humeur)));
+    const offertes = R.HUMEURS.filter((h) => vu(h) || h === humeur);
+    const puces = offertes.map((h) => el("button", { type: "button", className: "puce-logo", onclick: () => { humeur = h; suivre(); } }, logo(h, 28), LOGOS[h][0]));
+    const suivre = () => puces.forEach((b, i) => b.setAttribute("aria-pressed", String(offertes[i] === humeur)));
     suivre();
     return {
       noeud: el("div", { className: "champ" }, el("span", {}, "Humeur"), el("div", { className: "legende" }, puces)),
@@ -2515,13 +2568,14 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function detailsLoisir(existant) {
     const d = existant ? existant.details : {};
     let activite = d.activite || "", enfants = [];
-    const puces = R.ACTIVITES.map((a) => el("button", { type: "button", className: "puce-logo", onclick: () => { activite = a; suivre(); if (a === "autre") nom.focus(); } }, logo(a, 24), LOGOS[a][0]));
+    const offertes = R.ACTIVITES.filter((a) => a === d.activite || a !== "bain" && vu(a));
+    const puces = offertes.map((a) => el("button", { type: "button", className: "puce-logo", onclick: () => { activite = a; suivre(); if (a === "autre") nom.focus(); } }, logo(a, 24), LOGOS[a][0]));
     const nom = el("input", { type: "text", maxLength: 60, autocomplete: "off", value: d.nom || "" });
     const zoneNom = champ("Quelle activité ?", nom);
     const minutes = jaugeMinutes("Durée en minutes (facultatif)", d.minutes ?? null, { pas: 5, max: 180, reperes: ["0", "1 h", "2 h", "3 h"] });
     const zoneAvis = el("div", { role: "status" });
     const suivre = () => {
-      puces.forEach((b, i) => b.setAttribute("aria-pressed", String(R.ACTIVITES[i] === activite)));
+      puces.forEach((b, i) => b.setAttribute("aria-pressed", String(offertes[i] === activite)));
       zoneNom.hidden = activite !== "autre";
       zoneAvis.replaceChildren(...(activite === "ecran" && enfants.length ? [avisEcran(enfants)] : []));
     };
@@ -2533,6 +2587,22 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     };
   }
 
+  /* Hygiène : autant de gestes qu'on veut en une fois. Un geste noté mais plus suivi est gardé lors d'une correction. */
+  function detailsHygiene(existant) {
+    const d = existant ? existant.details : { gestes: [] }, gestes = new Set(d.gestes);
+    const offerts = R.HYGIENE.filter((g) => vu(g) || gestes.has(g));
+    if (!existant && offerts.length === 1) gestes.add(offerts[0]);
+    const puces = offerts.map((g) => el("button", { type: "button", className: "puce-logo", onclick: () => { if (!gestes.delete(g)) gestes.add(g); suivre(); } }, logo(g, 26), LOGOS[g][0]));
+    const minutes = jaugeMinutes("Durée du bain en minutes (facultatif)", d.minutes ?? null, { pas: 5, max: 60, reperes: ["0", "20", "40", "60 min"] });
+    const suivre = () => { puces.forEach((b, i) => b.setAttribute("aria-pressed", String(gestes.has(offerts[i])))); minutes.noeud.hidden = !gestes.has("bain"); };
+    suivre();
+    return {
+      noeud: el("div", { className: "pile" }, el("div", { className: "champ" }, el("span", {}, "Qu'as-tu fait ? Une ou plusieurs choses"), el("div", { className: "legende" }, puces)), minutes.noeud),
+      pour() {},
+      lire: () => ({ type: "hygiene", details: { gestes: R.HYGIENE.filter((g) => gestes.has(g)), minutes: gestes.has("bain") ? minutes.lire() : null } })
+    };
+  }
+
   const SAISIES = {
     repas: { titre: "Repas", details: detailsRepas },
     couche: { titre: "Couche", details: detailsCouchePot },
@@ -2540,6 +2610,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     /* « sensible » : personne n'est coché d'office tant que tous les enfants sont choisis, car c'est l'état de départ de l'accueil.
        Dès qu'on en a écarté un, le choix est volontaire et il est repris. */
     temperature: { titre: "Température", details: detailsTemperature, sensible: true },
+    hygiene: { titre: "Hygiène", commun: detailsHygiene },
     loisir: { titre: "Loisir", commun: detailsLoisir },
     humeur: { titre: "Humeur", commun: detailsHumeur },
     visite: { titre: "Visite médicale", details: detailsVisite, aide: "L'app garde ce que tu notes. Elle ne compare pas à une courbe et ne donne pas d'avis : pour une question, demande au médecin." },
@@ -2604,7 +2675,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
     ouvrir(existant ? "Corriger : " + s.titre.toLowerCase() : types ? "Soin" : s.titre, contenu, async () => {
       const maintenant = new Date();
-      if (types && !types.lire()) throw new Error("Choisis Température, Médicament ou Soin.");
+      if (types && !types.lire()) throw new Error("Choisis d'abord ce que tu notes.");
       const retenus = blocs.filter((b) => b.choisi());
       if (!retenus.length) throw new Error("Choisis au moins un enfant, en haut.");
       const debut = lireHeure(quand, existant ? existant.debut : R.versIso(ouvertA));
@@ -2653,7 +2724,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       sonner(nouveaux);
       annoncer(existant ? "Correction enregistrée." : (types ? LOGOS[types.lire()][0] : s.titre) + " : " + retenus.map((b) => b.enfant.prenom).join(", "),
         () => essayer(() => changer(prets.map((e) => avant.get(e.id) ? reviser(courant(e), Object.assign(retour(avant.get(e.id)), { supprimeLe: null })) : reviser(courant(e), { supprimeLe: R.versIso(new Date()) })))));
-    }, { logos: LOGOS_GENRE[genre], supprimer: existant && (async () => {
+    }, { logos: logosGenre(genre), supprimer: existant && (async () => {
       const parties = blocs[0].details.sources || [existant];
       await changer(parties.map((e) => reviser(courant(e), { supprimeLe: R.versIso(new Date()) })));
       annoncer("Saisie supprimée.", () => essayer(() => changer(parties.map((e) => reviser(courant(e), { supprimeLe: null })))));
@@ -2714,7 +2785,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function texteDernier(parties) {
     const rot = parties.map((e) => e.details.rot).find(Boolean);
     return [parties.map((e) => texteRepas(e) + (e.details.quantiteTetee ? ", " + niveau(e.details.quantiteTetee) : "")).join(" + "),
-      rot && ROTS[rot], parties.some((e) => e.details.regurgite) && "a régurgité"].filter(Boolean).join(", ");
+      rot && vu("rot") && ROTS[rot], parties.some((e) => e.details.regurgite) && "a régurgité"].filter(Boolean).join(", ");
   }
   function texte(e) {
     const d = e.details;
@@ -2726,20 +2797,22 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         const c = d.marque && changementDe(e);
         if (c) plus.push(c.avant === null ? "première marque notée" : "changement de marque (avant : " + c.avant + ")");
       } else if (d.quantiteTetee) plus.push(niveau(d.quantiteTetee));
-      if (d.rot) plus.push(ROTS[d.rot]);
+      if (d.rot && vu("rot")) plus.push(ROTS[d.rot]);
       if (d.regurgite) plus.push("a régurgité");
       if (R.repasEntier(doc.evenements, e).length > 1) plus.push("repas mixte");
       return [texteRepas(e), plus.join(", ")];
     }
     const selles = [d.quantiteSelles && niveau(d.quantiteSelles), ["liquide", "molle", "dure"].includes(d.aspect) && d.aspect].filter(Boolean);
-    if (e.type === "couche") return ["Couche : " + [d.urine && "urine", d.selles && "selles"].filter(Boolean).join(" et "), [d.urine && d.quantiteUrine && "urine : " + niveau(d.quantiteUrine), selles.length && "selles : " + selles.join(" et "),
-      Number.isInteger(d.posterieurRougeur) && "rougeur : " + ROUGEURS[d.posterieurRougeur].toLowerCase(),
-      Number.isInteger(d.posterieurBoutons) && "boutons : " + BOUTONS[d.posterieurBoutons].toLowerCase()].filter(Boolean).join(", ")];
+    const pipi = vu("pipi"), selle = vu("caca"), peau = vu("peau");
+    if (e.type === "couche") return ["Couche : " + [pipi && d.urine && "urine", selle && d.selles && "selles"].filter(Boolean).join(" et "), [pipi && d.urine && d.quantiteUrine && "urine : " + niveau(d.quantiteUrine), selle && selles.length && "selles : " + selles.join(" et "),
+      peau && Number.isInteger(d.posterieurRougeur) && "rougeur : " + ROUGEURS[d.posterieurRougeur].toLowerCase(),
+      peau && Number.isInteger(d.posterieurBoutons) && "boutons : " + BOUTONS[d.posterieurBoutons].toLowerCase()].filter(Boolean).join(", ")];
     if (e.type === "temperature") return [degres(d.valeur), nomDe(METHODES, d.methode) && "mesure : " + METHODES[d.methode].toLowerCase()];
     if (e.type === "medicament") return [d.nom, texteDose(d)];
     if (e.type === "soin") return [d.nom, "soin"];
-    if (e.type === "loisir") return [nomActivite(d), d.minutes ? R.duree(d.minutes * 60000) : "loisir"];
-    if (e.type === "pot") return ["Petit pot : " + ([d.urine && "urine", d.selles && "selles"].filter(Boolean).join(" et ") || "rien cette fois"), ""];
+    if (e.type === "hygiene") { const l = d.gestes.filter(vu).map((c) => LOGOS[c][0]); return [l.map((n, i) => i ? n.toLowerCase() : n).join(", "), d.minutes ? "bain de " + R.duree(d.minutes * 60000) : "hygiène"]; }
+    if (e.type === "loisir") return [nomActivite(d), d.minutes ? R.duree(d.minutes * 60000) : d.activite === "bain" ? "hygiène" : "loisir"];
+    if (e.type === "pot") return ["Petit pot : " + ([pipi && d.urine && "urine", selle && d.selles && "selles"].filter(Boolean).join(" et ") || (d.urine || d.selles ? "noté" : "rien cette fois")), ""];
     if (e.type === "etape") return [nomEtape(e), "moment important"];
     if (e.type === "visite") {
       const la = [...Object.keys(MESURES), ...Object.keys(TEXTES_VISITE)].filter((c) => d[c] !== undefined && d[c] !== null);
@@ -2758,8 +2831,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const changementDe = (e) => R.changementsLait(siens({ id: e.enfantId })).find((c) => c.id === e.id);
   function texteTotal(t) {
     const p = [];
-    if (t.biberons || !t.tetees) p.push(t.ml + " ml");
-    if (t.tetees) p.push(t.tetees + (t.tetees > 1 ? " tétées" : " tétée"));
+    if (t.biberons || !t.tetees && vu("biberon")) p.push(t.ml + " ml");
+    if (t.tetees || !p.length) p.push(t.tetees + (t.tetees > 1 ? " tétées" : " tétée"));
     return p.join(" + ");
   }
 
@@ -2822,7 +2895,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   /* En haut de la page Soin, pour tous les responsables : ce qui est prévu aujourd'hui, à noter d'un geste. */
   function blocPrevusDuJour(enfants) {
-    const lignes = enfants.flatMap((enfant) => R.soinsPrevus(doc.soins, doc.evenements, enfant.id, new Date()).map((x) => {
+    const lignes = enfants.flatMap((enfant) => prevusDe(enfant, new Date()).map((x) => {
       const { complet, detail, etat } = etatPrevu(x), { soin, prevu } = x;
       return el("div", { className: "prevu c-" + enfant.couleur }, enfants.length > 1 ? badge(enfant) : logo(soin.genre, 24),
         el("div", { className: "prevu-nom" }, el("strong", {}, soin.nom + (enfants.length > 1 ? ", " + enfant.prenom : "")), detail && el("span", { className: "doux" }, detail), el("span", { className: complet ? "etat-choix" : "doux" }, etat)),
@@ -2835,7 +2908,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function reglagePrevus(enfant) {
     const zone = el("section", { className: "pile" });
     const montrer = () => zone.replaceChildren(el("h2", {}, "Soins prévus chaque jour"),
-      ...R.soinsPrevus(doc.soins, doc.evenements, enfant.id, new Date()).map((x) => el("div", { className: "prevu" }, logo(x.soin.genre, 24),
+      ...prevusDe(enfant, new Date()).map((x) => el("div", { className: "prevu" }, logo(x.soin.genre, 24),
         el("button", { type: "button", className: "prevu-nom", "aria-label": "Modifier ce qui est prévu : " + x.soin.nom, onclick: () => parDessus(() => ouvrirPrevu(enfant, x.soin, x.prevu), montrer) },
           el("strong", {}, x.soin.nom), el("span", { className: "doux" }, etatPrevu(x).detail || "Chaque jour")))),
       el("p", { className: "doux" }, "Ce qui revient chaque jour, par exemple un bandage ou un médicament. Pour le noter, touche « Soin »."),
@@ -2857,14 +2930,14 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   /* La journée organisée : un moment par ligne, et un bouton par chose prévue, qui ouvre la saisie ou la correction. */
   function blocJournee(enfant, evts, maintenant) {
-    const moments = R.journee(evts, enfant, maintenant), plages = R.plagesDe(enfant);
+    const moments = R.journee(evts, enfantVu(enfant), maintenant), plages = R.plagesDe(enfant);
     return moments.length > 0 && el("section", { className: "bloc teinte c-" + enfant.couleur }, el("h2", {}, "Sa journée"),
       moments.map((m) => el("div", { className: "moment" + (m.enCours ? " en-cours" : "") },
         el("p", {}, el("strong", {}, MOMENTS[m.moment][0]), " ", el("span", { className: "doux" }, plageLue(plages[m.moment]) + (m.enCours ? ", maintenant" : ""))),
         el("div", { className: "puces" }, m.prevus.map(({ habitude: h, note }) => {
           const etat = note ? "✓ " + heure(note.debut) : m.passe ? "non noté" : m.enCours ? "à noter" : "prévu";
           return el("button", { type: "button", className: "chose" + (note ? " notee" : ""), "aria-label": nomHabitude(h) + " : " + etat, onclick: () => note ? corriger(note) : ouvrirSaisie(h.prevoir, null, false, null, enfant) },
-            logo(LOGOS_GENRE[h.prevoir][0], 20), el("strong", {}, PREVOIR[h.prevoir]), el("span", { className: note ? "etat-choix" : "doux" }, etat));
+            logo(logosGenre(h.prevoir)[0], 20), el("strong", {}, PREVOIR[h.prevoir]), el("span", { className: note ? "etat-choix" : "doux" }, etat));
         })))),
       el("p", { className: "doux" }, "C'est votre organisation, pas un conseil de l'app. « Non noté » ne veut pas dire « non fait »."));
   }
@@ -2884,15 +2957,15 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   /* Marques de lait en poudre : les dates et les faits, sans rien en conclure. */
   function blocLait(enfant, evts) {
     const c = R.changementsLait(evts).slice().reverse();
-    return c.length > 0 && el("section", { className: "bloc ramasse" }, el("h2", {}, "Lait en poudre"),
+    return c.length > 0 && vu("marque") && el("section", { className: "bloc ramasse" }, el("h2", {}, "Lait en poudre"),
       c.slice(0, 3).map((x, i) => el("p", { className: i ? "doux" : "" }, el("strong", {}, x.marque), " depuis le " + jourCourt(x.depuis))),
-      lien("Voir le lait et les selles", () => ouvrirLaitSelles(enfant, evts)));
+      lien(vu("caca") ? "Voir le lait et les selles" : "Voir les dates", () => ouvrirLaitSelles(enfant, evts)));
   }
   const jourCourt = (d) => new Date(d).toLocaleDateString("fr-BE", { day: "numeric", month: "short", year: "numeric" });
   function ouvrirLaitSelles(enfant, evts) {
     const ids = new Set(R.changementsLait(evts).map((c) => c.id));
     const depuis = +R.decalerJour(new Date(), -30);
-    const liste = evts.filter((e) => ids.has(e.id) || (e.type === "couche" || e.type === "pot") && e.details.selles && Date.parse(e.debut) >= depuis);
+    const liste = evts.filter((e) => ids.has(e.id) || (e.type === "couche" || e.type === "pot") && vu("caca") && e.details.selles && Date.parse(e.debut) >= depuis);
     ouvrirDetail("Lait et selles : " + enfant.prenom, el("div", { className: "pile" },
       el("p", { className: "doux" }, "Changements de marque, datés du premier biberon noté, et selles des 30 derniers jours. Ces dates ne prouvent pas un lien entre les deux. En cas de diarrhée ou de doute, demande un avis médical."),
       parJours(liste).map(([j, l]) => el("section", { className: "jour" }, el("h2", {}, jourLong(new Date(j + "T12:00"))), l.map(ligne)))));
@@ -2952,8 +3025,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   /* « Repas après le dodo » : les mots des habitudes, choisies par les parents. */
-  const PREVOIR = { repas: "Repas", sommeil: "Dodo", couche: "Couche", loisir: "Jeu" };
-  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], loisir: ["jeu"], humeur: ["joyeux"], visite: ["visite"], etape: ["etape"] };
+  const PREVOIR = { repas: "Repas", sommeil: "Dodo", couche: "Couche", hygiene: "Toilette", loisir: "Jeu" };
+  const LOGOS_GENRE = { repas: ["biberon", "tetee"], couche: ["lange"], sommeil: ["sommeil"], temperature: ["temperature"], soin: ["temperature", "medicament", "soin"], hygiene: ["bain"], loisir: ["jeu"], humeur: ["joyeux"], visite: ["visite"], etape: ["etape"] };
   const MOMENTS = { matin: ["Matin", "le matin"], midi: ["Midi", "à midi"], apresmidi: ["Après-midi", "l'après-midi"], soiree: ["Soirée", "en soirée"], nuit: ["Nuit", "la nuit"] };
   const nomHabitude = (h) => PREVOIR[h.prevoir] + (h.apres ? " après " + PREVOIR[h.apres].toLowerCase() : "") + (h.moment ? " " + MOMENTS[h.moment][1] : "");
   const heureLue = (h) => Number(h.slice(0, 2)) + " h" + (h.slice(3) === "00" ? "" : " " + h.slice(3));
@@ -3012,7 +3085,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     }
     const liste = vus.slice().sort(plusRecent);
     const passe = evts.filter((e) => Date.parse(e.debut) <= +maintenant).sort(plusRecent)[0];
-    if (!vus.length) piste.append(el("span", { className: "vide" }, passe ? ["Rien depuis " + HEURES_FRISE + " h. Dernier : ", logo(R.logosDe(passe)[0] || "lange", 16), " il y a " + R.duree(+maintenant - Date.parse(passe.fin || passe.debut))] : "Rien de noté"));
+    if (!vus.length) piste.append(el("span", { className: "vide" }, passe ? ["Rien depuis " + HEURES_FRISE + " h. Dernier : ", logo(R.logosDe(passe).find(vu) || "lange", 16), " il y a " + R.duree(+maintenant - Date.parse(passe.fin || passe.debut))] : "Rien de noté"));
     const titre = HEURES_FRISE + " dernières heures : " + enfant.prenom;
     return el("div", { className: "frise", role: "img", "aria-label": titre + ". " + (liste.map((e) => heure(e.debut) + ", " + texte(e)[0]).join(" ; ") || "Rien de noté") }, piste);
   }
@@ -3056,7 +3129,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   addEventListener("contextmenu", (e) => { if (appuiEnCours) e.preventDefault(); });
 
   function carteEnfant(enfant, maintenant) {
-    const r = R.resumeEnfant(doc.evenements, enfant.id, maintenant), evts = siens(enfant);
+    const evts = siens(enfant), r = R.resumeEnfant(evts, enfant.id, maintenant);
     const ilYA = (iso) => R.duree(+maintenant - Date.parse(iso));
     const plusieurs = actifs().length > 1;
     const choisi = !ecartes.has(enfant.id);
@@ -3069,8 +3142,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     const voirFiche = () => { fiche = enfant.id; aller("fiche")(); scrollTo(0, 0); };
     const identite = [badge(enfant), el("span", { className: "nom" }, el("strong", {}, enfant.prenom)),
       plusieurs && el("span", { className: "etat-choix" }, el("span", { className: "rond", "aria-hidden": "true" }, choisi ? "✓" : ""), el("span", { className: "cache" }, choisi ? "Sélectionné" : "Non sélectionné"))];
-    const parties = r.repas ? R.repasEntier(doc.evenements, r.repas) : [];
-    const prevus = R.soinsPrevus(doc.soins, doc.evenements, enfant.id, maintenant), faits = prevus.filter((x) => x.notes.length >= (x.prevu.fois || 1)).length;
+    const parties = r.repas ? R.repasEntier(evts, r.repas) : [];
+    const prevus = prevusDe(enfant, maintenant), faits = prevus.filter((x) => x.notes.length >= (x.prevu.fois || 1)).length;
     const recent = (e) => e && +maintenant - Date.parse(e.debut) < R.JOUR;
     /* Chaque rang existe toujours, même vide, pour que les cartes restent alignées entre elles.
        Toute la carte réagit au doigt ; le bouton du haut sert aussi au clavier et aux lecteurs d'écran. */
@@ -3078,9 +3151,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       onclick: (ev) => { if (plusieurs && !ev.target.closest(".gestes, .remarques button")) basculer(); },
       onpointerdown: (ev) => { if (choisi && !ev.target.closest(".gestes, .remarques button")) attendreAppui(ev, voirFiche); } },
       plusieurs ? el("button", { type: "button", className: "qui", id: "choix-" + enfant.id, "aria-pressed": String(choisi) }, identite) : el("div", { className: "qui" }, identite),
-      el("div", { className: "repas" }, el("p", {}, logo(r.repas && r.repas.type === "allaitement" ? "tetee" : "biberon", 20), lu(r.repas ? "Dernier repas il y a" : "Dernier repas"), el("strong", { className: "grand" }, r.repas ? ilYA(r.repas.debut) : "–")),
+      !themeVu("repas") ? el("div", {}) : el("div", { className: "repas" }, el("p", {}, logo(r.repas && r.repas.type === "allaitement" || !vu("biberon") ? "tetee" : "biberon", 20), lu(r.repas ? "Dernier repas il y a" : "Dernier repas"), el("strong", { className: "grand" }, r.repas ? ilYA(r.repas.debut) : "–")),
         r.repas && el("p", { className: "doux" + (parties.some(aLireEnEntier) ? " entier" : "") }, texteDernier(parties))),
-      el("div", { className: "resume" }, el("p", {}, el("span", { className: "doux" }, "24 h"), lu(" : bu"), " ", el("strong", {}, texteTotal(r.total24h))),
+      el("div", { className: "resume" }, themeVu("repas") && el("p", {}, el("span", { className: "doux" }, "24 h"), lu(" : bu"), " ", el("strong", {}, texteTotal(r.total24h))),
         (r.sommeilEnCours || r.sommeil) && el("p", {}, logo("sommeil", 14), " ", el("span", { className: "doux" }, r.sommeilEnCours ? "dort" : "éveil"), lu(" depuis"), " ", el("strong", {}, ilYA(r.sommeilEnCours ? r.sommeilEnCours.debut : r.sommeil.fin)))),
       el("div", { className: "resume" },
         r.humeurEnCours && el("p", {}, logo(r.humeurEnCours.details.humeur, 14), " ", el("span", { className: "doux" }, LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase()), lu(" depuis"), " ", el("strong", {}, ilYA(r.humeurEnCours.debut))),
@@ -3088,11 +3161,11 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         recent(r.medicament) && el("p", {}, logo("medicament", 14), " ", el("strong", {}, r.medicament.details.nom + ", " + texteDose(r.medicament.details)), " ", el("span", { className: "doux" }, "il y a " + ilYA(r.medicament.debut)))),
       frise(enfant, evts, maintenant),
       /* Sous la frise, ce qui vient ensuite : les habitudes en attente. */
-      el("div", { className: "remarques" }, R.attentes(evts, enfant, maintenant).map((h) => el("button", { type: "button", className: "bouton", "aria-label": "Noter : " + nomHabitude(h) + ", " + enfant.prenom, onclick: () => ouvrirSaisie(h.prevoir, null, false, null, enfant) }, logo(LOGOS_GENRE[h.prevoir][0], 16), el("span", {}, nomHabitude(h))))),
+      el("div", { className: "remarques" }, R.attentes(evts, enfantVu(enfant), maintenant).map((h) => el("button", { type: "button", className: "bouton", "aria-label": "Noter : " + nomHabitude(h) + ", " + enfant.prenom, onclick: () => ouvrirSaisie(h.prevoir, null, false, null, enfant) }, logo(logosGenre(h.prevoir)[0], 16), el("span", {}, nomHabitude(h))))),
       el("div", { className: "gestes" },
         el("button", { type: "button", className: "bouton", "aria-label": "Voir la fiche : " + enfant.prenom, onclick: voirFiche }, "Voir la fiche"),
         prevus.length > 0 && el("button", { type: "button", className: "bouton", "aria-label": "Soins prévus : " + enfant.prenom + ", " + faits + " sur " + prevus.length, onclick: () => ouvrirSaisie("soin", null, false, null, enfant) }, "Soins ", el("span", { className: "compte" }, logo("soin", 15), faits + "/" + prevus.length)),
-        r.repas && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
+        r.repas && vu("rot") && R.rotProposable(parties, maintenant) && bouton("Noter le rot", () => noterRot(parties.find((e) => e.details.rot) || r.repas)),
         r.sommeilEnCours && bouton("Noter le réveil", () => reveiller(r.sommeilEnCours)),
         r.humeurEnCours && bouton("Fin : " + LOGOS[r.humeurEnCours.details.humeur][0].toLowerCase(), () => finirHumeur(r.humeurEnCours))));
   }
@@ -3143,6 +3216,17 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     jeu: ["Jeu", (t) => dessin24(t, ["rect", { x: 2.5, y: 12.5, width: 9, height: 9, rx: 1.5, class: "trace" }], ["rect", { x: 12.5, y: 12.5, width: 9, height: 9, rx: 1.5 }], ["path", { d: "M12 2l5.5 9h-11Z", class: "trace" }])],
     decouverte: ["Découverte", (t) => dessin24(t, ["circle", { cx: 10, cy: 10, r: 7, class: "trace" }], ["path", { d: "M15.5 15.5L21.5 21.5", class: "trace" }], ["path", { d: "M10 6l1.2 2.8L14 10l-2.8 1.2L10 14l-1.2-2.8L6 10l2.8-1.2Z" }])],
     bain: ["Bain", (t) => dessin24(t, ["path", { d: "M2.5 12.5h19v1.5a5.5 5.5 0 0 1-5.5 5.5H8a5.5 5.5 0 0 1-5.5-5.5Z" }], ["path", { d: "M5 12.5V5.5a2.5 2.5 0 0 1 5 0M7.5 19.5L6.5 21.5M16.5 19.5l1 2", class: "trace" }], ["circle", { cx: 14, cy: 8.5, r: 1.8 }], ["circle", { cx: 18, cy: 6, r: 1.3 }])],
+    toilette: ["Toilette", (t) => dessin24(t, ["path", { d: "M5 21.5V8a4 4 0 0 1 8 0v3l2.2-1.8a2 2 0 0 1 2.9 2.7L14 17.5v4Z", class: "trace" }], ["path", { d: "M4 18h11v3.5H4Z" }], ["circle", { cx: 19, cy: 5, r: 2 }], ["circle", { cx: 15.5, cy: 3, r: 1.2 }])],
+    cheveux: ["Cheveux", (t) => dessin24(t, ["path", { d: "M3 4h18v6H3Z" }], ["path", { d: "M4.5 10v10M8.3 10v8M12 10v10M15.8 10v8M19.5 10v10", class: "trace" }])],
+    visage: ["Visage", (t) => dessin24(t, ["circle", { cx: 10.5, cy: 13, r: 8.5, class: "trace" }], ["circle", { cx: 7.5, cy: 11.5, r: 1.3 }], ["circle", { cx: 13.5, cy: 11.5, r: 1.3 }], ["path", { d: "M7 16q3.5 3 7 0", class: "trace" }], ["path", { d: "M20 1.5q3 4 3 5.5a3 3 0 0 1-6 0q0-1.5 3-5.5Z" }])],
+    yeux: ["Yeux", (t) => dessin24(t, ["path", { d: "M1.5 12Q12 1.5 22.5 12 12 22.5 1.5 12Z", class: "trace" }], ["circle", { cx: 12, cy: 12, r: 3.8 }])],
+    nez: ["Nez", (t) => dessin24(t, ["path", { d: "M13.5 2.5q-.5 6-5 11-2 2.5.5 4 1.5 1 3 0 2 2.5 4.5.5 1.5-1.5 0-3", class: "trace" }], ["circle", { cx: 11.5, cy: 15.5, r: 1.3 }])],
+    oreilles: ["Oreilles", (t) => dessin24(t, ["path", { d: "M6 10a6.5 6.5 0 1 1 13 0c0 4-4 5-4.5 8.500a3.5 3.5 0 0 1-6.5 1", class: "trace" }], ["path", { d: "M9.5 10a3 3 0 1 1 6 0c0 2-2.5 2.5-2.5 4.5", class: "trace" }])],
+    dents: ["Dents", (t) => dessin24(t, ["path", { d: "M2 15h20v3.500H2Z" }], ["path", { d: "M3.5 14.500v-7M6.5 14.500v-7M9.5 14.500v-7", class: "trace" }], ["circle", { cx: 14, cy: 8, r: 1.6 }], ["circle", { cx: 18, cy: 5, r: 1.2 }])],
+    ongles: ["Ongles", (t) => dessin24(t, ["path", { d: "M6.5 22V9a5.5 5.5 0 0 1 11 0v13", class: "trace" }], ["path", { d: "M9 11.500V9a3 3 0 0 1 6 0v2.500q-3 1.5-6 0Z" }], ["path", { d: "M9.5 17h5", class: "trace" }])],
+    genitales: ["Parties génitales", (t) => dessin24(t, ["path", { d: "M4 20Q2 6 20 4q1 17-13 14Z", class: "trace" }], ["path", { d: "M3 22Q7 13 15 9", class: "trace" }])],
+    nombril: ["Nombril", (t) => dessin24(t, ["path", { d: "M5 2.500q3 9-1 19M19 2.500q-3 9 1 19", class: "trace" }], ["circle", { cx: 12, cy: 13, r: 2.6 }], ["path", { d: "M8.5 9.500q3.5-2.5 7 0", class: "trace" }])],
+    creme: ["Crème", (t) => dessin24(t, ["path", { d: "M5 2.500h14l-2 13H7Z", class: "trace" }], ["path", { d: "M8.5 15.500h7V20h-7Z" }], ["path", { d: "M9 7.500h6", class: "trace" }])],
     promenade: ["Promenade", (t) => dessin24(t, ["path", { d: "M4 11h15a8 8 0 0 1-15 0Z" }], ["path", { d: "M4 11a7.5 7.5 0 0 1 7.5-8v8M19 11l1.5-4H23", class: "trace" }], ["circle", { cx: 7.5, cy: 20.5, r: 2 }], ["circle", { cx: 15.5, cy: 20.5, r: 2 }])],
     histoire: ["Histoire", (t) => dessin24(t, ["path", { d: "M3 4h18v12h-9l-5 5v-5H3Z", class: "trace" }], ["path", { d: "M7 8.5h10M7 12h6", class: "trace" }])],
     livre: ["Livre", (t) => dessin24(t, ["path", { d: "M12 6Q7 3 2 5v14q5-2 10 1Z" }], ["path", { d: "M12 6q5-3 10-1v14q-5-2-10 1Z", class: "trace" }])],
@@ -3169,7 +3253,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   const heures = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + String(m % 60).padStart(2, "0") : ""); };
 
   const enfantsVus = () => doc.enfants.filter((e) => !horsVue.has(e.id));
-  const siens = (enfant) => R.vivants(doc.evenements).filter((e) => e.enfantId === enfant.id);
+  const siens = (enfant) => R.vivants(doc.evenements).filter((e) => e.enfantId === enfant.id && montre(e));
   const jourLong = (j) => j.toLocaleDateString("fr-BE", { weekday: "long", day: "numeric", month: "long" });
   const phrase = (cle, b) => LOGOS[cle][0] + " : " + (cle === "sommeil" ? heures(b.sommeil) : cle === "temperature" ? b[cle] + " mesure(s), la plus haute " + degres(b.tempMax) : b[cle] + (cle === "biberon" ? ", " + b.ml + " ml" : ""));
   const bilanLu = (enfant, b, cles) => enfant.prenom + " : " + (cles.filter((c) => b[c]).map((c) => phrase(c, b)).join(", ") || "rien de noté");
@@ -3183,7 +3267,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   /* Le filtre s'ouvre à part, pour laisser la place à la vue. Il sert aussi de légende. */
-  const logoDuMois = () => logoMois || choisisVus()[0] || "biberon";
+  const logoDuMois = () => logoMois || choisisVus()[0] || ORDRE_FILTRE.find(vu);
   const choisisVus = () => ORDRE.filter((c) => logosVus.has(c));
   /* Le rot n'est pas montré au départ : il reste noté, et lisible dans le détail du repas. */
   const visibles = () => logosVus.size ? choisisVus() : toutVoir ? ORDRE : ORDRE_DEPART;
@@ -3201,16 +3285,23 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       montrer(); afficher();
     };
     const un = (cle, nom, dessin) => { const b = el("button", { type: "button", className: "puce-logo", onclick: toucher(cle) }, dessin, el("span", {}, nom)); presses.push([b, cle]); return b; };
-    ouvrirDetail("Que montrer ?", el("div", { className: "pile" }, !auMois && el("p", { className: "doux" }, "Touche un ou plusieurs logos."), el("div", { className: "legende" }, !auMois && [un(false, "Tout sauf rot", el("strong", { "aria-hidden": "true" }, "✱")), un(true, "Tout", el("strong", { "aria-hidden": "true" }, "✱+"))],
-      ORDRE_FILTRE.filter((c) => c !== "pot" || doc.enfants.some((e) => e.proprete) || doc.evenements.some((e) => e.type === "pot" && !e.suivi.supprimeLe)).map((c) => un(c, LOGOS[c][0], logo(c, 26)))),
+    ouvrirDetail("Que montrer ?", el("div", { className: "pile" }, !auMois && el("p", { className: "doux" }, "Touche un ou plusieurs logos."), el("div", { className: "legende" }, !auMois && [vu("rot") && un(false, "Tout sauf rot", el("strong", { "aria-hidden": "true" }, "✱")), un(!vu("rot") ? false : true, "Tout", el("strong", { "aria-hidden": "true" }, "✱+"))],
+      ORDRE_FILTRE.filter(vu).filter((c) => c !== "pot" || doc.enfants.some((e) => e.proprete) || doc.evenements.some((e) => e.type === "pot" && !e.suivi.supprimeLe)).map((c) => un(c, LOGOS[c][0], logo(c, 26)))),
     auMois && el("p", { className: "doux" }, "Le mois montre un type à la fois, pour rester lisible."),
     lien("Que veut dire chaque logo ?", () => { feuille.close(); ouvrirAide(); })));
     montrer();
   }
 
   /* Un logo suivi de sa valeur. « largeur » est une estimation, pour savoir ce qui tient dans la case. */
-  const ORDRE = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "visite", "etape", "peau", "pipi", "caca", "sommeil", "lange", "pot", "rot", ...R.ACTIVITES, ...R.HUMEURS];
-  const ORDRE_DEPART = ORDRE.filter((c) => c !== "rot");
+  const ORDRE_TOUT = ["biberon", "tetee", "marque", "temperature", "medicament", "soin", "visite", "etape", "peau", "pipi", "caca", "sommeil", "lange", "pot", "rot", ...R.HYGIENE, ...R.THEMES.loisir.principaux, ...R.HUMEURS];
+  let ORDRE = ORDRE_TOUT, ORDRE_DEPART = [];
+  /* À refaire quand les thèmes suivis changent : les filtres ne gardent pas un logo qui n'est plus proposé. */
+  function reglerThemes() {
+    ORDRE = ORDRE_TOUT.filter(vu);
+    ORDRE_DEPART = ORDRE.filter((c) => c !== "rot");
+    for (const c of [...logosVus]) if (!vu(c)) logosVus.delete(c);
+    if (logoMois && !vu(logoMois)) logoMois = null;
+  }
   function valeur(cle, b, court) {
     if (cle === "sommeil") return b.sommeil < 3600000 ? "<1h" : Math.round(b.sommeil / 3600000) + "h";
     if (cle === "temperature") return b.tempMax.toFixed(1).replace(".", ",") + (court ? "" : "°");
@@ -3290,7 +3381,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         montres.length < tri.length && el("strong", { className: "plus" }, "+" + (tri.length - montres.length))), g.haut, pas));
       }
       if (+maintenant >= +jourVu && +maintenant < +fin) piste.append(placer(el("div", { className: "maintenant" }), y(+maintenant)));
-      return el("section", { className: "colonne c-" + enfant.couleur, "aria-label": bilanLu(enfant, b, visibles()) }, enTeteEnfant(enfant), remplir(logosVus.size ? choisisVus() : ["biberon", "tetee", "sommeil"], b, lCol, 1, 13), piste);
+      return el("section", { className: "colonne c-" + enfant.couleur, "aria-label": bilanLu(enfant, b, visibles()) }, enTeteEnfant(enfant), remplir(logosVus.size ? choisisVus() : ["biberon", "tetee", "sommeil"].filter(vu), b, lCol, 1, 13), piste);
     });
     const tous = px * 3 >= 14 ? 3 : 6;
     const regle = el("div", { className: "regle", "aria-hidden": "true" }, Array.from({ length: 24 / tous + 1 }, (_, i) => placer(el("span", {}, i * tous + "h"), HAUT + i * tous * px)));
@@ -3373,7 +3464,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   /* Le bouton montre les logos choisis : on voit que la vue est partielle. */
   function boutonFiltre() {
     const cles = mode === "mois" ? [logoDuMois()] : choisisVus(), place = cles.length > 3 ? 2 : 3;
-    return el("button", { type: "button", className: "bouton filtre" + (cles.length ? " partiel" : ""), "aria-label": "Que montrer ? Actuellement : " + (cles.map((c) => LOGOS[c][0]).join(", ") || (toutVoir ? "tout" : "tout sauf les rots")), onclick: ouvrirLegende },
+    return el("button", { type: "button", className: "bouton filtre" + (cles.length ? " partiel" : ""), "aria-label": "Que montrer ? Actuellement : " + (cles.map((c) => LOGOS[c][0]).join(", ") || (toutVoir || !vu("rot") ? "tout" : "tout sauf les rots")), onclick: ouvrirLegende },
       cles.length ? cles.slice(0, place).map((c) => logo(c, cles.length > 1 ? 17 : 22)) : toutVoir ? "Tout" : "Filtre", cles.length > place && el("span", { className: "plus" }, "+" + (cles.length - place)), " ▾");
   }
 
@@ -3408,7 +3499,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function ligneCourte(e) {
     const [principal, second] = texte(e), suite = [second, e.note].filter(Boolean).join(" · ");
     return el("button", { type: "button", className: "ligne-courte" + (aLireEnEntier(e) ? " entier" : ""), title: [principal, suite].filter(Boolean).join(", "), onclick: () => corriger(e) },
-      el("time", {}, heure(e.debut)), logo(R.logosDe(e)[0] || "lange", 18),
+      el("time", {}, heure(e.debut)), logo(R.logosDe(e).find(vu) || "lange", 18),
       el("span", {}, el("strong", {}, principal), suite && " ", suite && el("span", { className: "doux" }, suite)));
   }
 
@@ -3427,7 +3518,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   function vueListe() {
-    const toutes = R.vivants(doc.evenements).filter((e) => !horsVue.has(e.enfantId));
+    const toutes = R.vivants(doc.evenements).filter((e) => !horsVue.has(e.enfantId) && montre(e));
     const changements = new Set(enfantsVus().flatMap((e) => R.changementsLait(siens(e)).map((c) => c.id)));
     const liste = logosVus.size ? toutes.filter((e) => clesVues(e, changements).length) : toutes;
     const jours = parJours(liste);
@@ -3487,10 +3578,14 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       el("p", { className: "doux" }, "« Propre » retire les couches, les pipis et les cacas à noter pour cet enfant. Rien n'est effacé, et tu peux revenir en arrière quand tu veux."));
     const ajouterPot = bouton("Ajouter : petit pot et propreté", () => { zonePropre.hidden = false; ajouterPot.hidden = true; });
     ajouterPot.hidden = !zonePropre.hidden;
+    /* Les réglages d'un thème non suivi gardent leur valeur, sans être montrés. */
+    const zoneRepas = el("div", { className: "pile", hidden: !themeVu("repas") }, allaite.noeud,
+      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud);
+    laitDefaut.noeud.hidden = !vu("biberon");
+    if (!themeVu("couche")) ajouterPot.hidden = zonePropre.hidden = true;
     for (const n of [prenom, naissance, couleur.noeud]) n.addEventListener("change", photo.montrer);
     ouvrir(enfant ? "Réglages de " + enfant.prenom : "Ajouter un enfant", el("div", { className: "pile" },
-      champ("Prénom", prenom), photo.noeud, couleur.noeud, allaite.noeud,
-      el("p", { className: "doux" }, "« Non » propose le biberon et masque la tétée. Tu peux changer ce réglage à tout moment."), laitDefaut.noeud, ajouterPot, zonePropre, enfant && reglagePrevus(enfant),
+      champ("Prénom", prenom), photo.noeud, couleur.noeud, zoneRepas, ajouterPot, zonePropre, enfant && (vu("soin") || vu("medicament")) && reglagePrevus(enfant),
       champ("Date de naissance (facultatif)", naissance),
       champ("Date prévue de l'accouchement, si né avant terme (facultatif)", prevue),
       enfant && bouton(enfant.statut === "actif" ? "Archiver (garde l'historique)" : "Réactiver", () => essayer(async () => {
@@ -3515,7 +3610,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   /* Suppression définitive : on annonce ce qui part, on propose une sauvegarde, et il faut taper le prénom. */
   function ouvrirSuppression(enfant) {
-    const combien = siens(enfant).length;
+    /* Tout part, même ce qui appartient à un thème non suivi. */
+    const combien = R.vivants(doc.evenements).filter((e) => e.enfantId === enfant.id).length;
     const prenom = el("input", { type: "text", autocomplete: "off", maxLength: 60 });
     const fait = el("p", { role: "status", hidden: true }, "✓ Sauvegarde faite.");
     const simple = (t) => t.trim().replace(/\s+/g, " ").toLocaleLowerCase("fr").normalize("NFC");
@@ -3580,8 +3676,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     ouvrir("Modifier " + p.nom, el("div", { className: "pile" }, champ("Nom", nom),
       el("div", { className: "champ" }, el("span", {}, "Qui est cette personne pour les enfants ? (facultatif)"), el("div", { className: "puces" }, puces)),
       champ("Ou avec tes mots", qualite), admin.noeud,
-      el("p", { className: "doux" }, "Sans cet accès, la personne note et corrige les saisies, et consulte l'historique. Elle ne change ni les enfants, ni les responsables, ni les soins prévus, ni les sauvegardes."), allaite.noeud,
-      el("p", { className: "doux" }, "Sur l'appareil de cette personne, « Oui » choisit d'avance la tétée et « Non » le biberon. L'autre bouton reste à côté.")), async () => {
+      el("p", { className: "doux" }, "Sans cet accès, la personne note et corrige les saisies, et consulte l'historique. Elle ne change ni les enfants, ni les responsables, ni les soins prévus, ni les sauvegardes."), vu("tetee") && allaite.noeud,
+      vu("tetee") && vu("biberon") && el("p", { className: "doux" }, "Sur l'appareil de cette personne, « Oui » choisit d'avance la tétée et « Non » le biberon. L'autre bouton reste à côté.")), async () => {
       if (!nom.value.trim()) throw new Error("Indique un nom.");
       const role = admin.lire() === "oui" ? "admin" : "edition";
       if (role !== "admin" && !R.admins(doc).some((x) => x.id !== p.id)) throw new Error("Il faut au moins un responsable avec l'accès admin.");
@@ -3720,12 +3816,15 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
 
   /* Choix du fond, chacun montré dans ses propres couleurs. */
+  /* À quel thème répond chaque son. */
+  const SON_VU = { pipi: () => vu("pipi"), caca: () => vu("caca"), couche: () => themeVu("couche"), repas: () => themeVu("repas"), rot: () => vu("rot"), bain: () => themeVu("hygiene"), sommeil: () => themeVu("sommeil"), loisir: () => themeVu("loisir"),
+    rires: () => vu("rit") || vu("joyeux"), pleurs: () => vu("pleure") || vu("boude"), soin: () => themeVu("soin") || vu("visite") || themeVu("hygiene"), etape: () => vu("etape"), autre: () => true };
   function blocSons() {
     const garder = (nouveau) => { if (!S.changer(nouveau)) annoncer("L'appareil refuse de garder ce choix : il sera perdu à la fermeture."); suivre(); };
     const mode = choix("Quand tu enregistres", S.MODES, S.lire().mode, () => garder({ mode: mode.lire() }));
     const nuit = coche("Silence pendant la nuit (" + plageLue(R.plagesDe(actifs()[0]).nuit) + ")", S.lire().silenceNuit);
     nuit.noeud.addEventListener("change", () => garder({ silenceNuit: nuit.lire() }));
-    const lignes = S.NOMS.map(([cle, nom]) => {
+    const lignes = S.NOMS.filter(([cle]) => SON_VU[cle]()).map(([cle, nom]) => {
       const c = coche(nom, S.lire().types.includes(cle));
       c.noeud.addEventListener("change", () => garder({ types: S.NOMS.map(([k]) => k).filter((k) => k === cle ? c.lire() : S.lire().types.includes(k)) }));
       return { c, noeud: el("div", { className: "son" }, c.noeud, el("span", { className: "son-nom" }, nom), el("button", { type: "button", className: "bouton", "aria-label": "Écouter : " + nom, onclick: () => S.ecouter(cle) }, "Écouter")) };
@@ -3754,7 +3853,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function verifierRappels() {
     if (!doc || document.hidden || feuille.open || !annonce.hidden) return;
     const maintenant = new Date();
-    const dus = actifs().flatMap((e) => R.attentes(siens(e), e, maintenant).map((h) => [e, h])), cle = ([e, h]) => e.id + " " + nomHabitude(h);
+    const dus = actifs().flatMap((e) => R.attentes(siens(e), enfantVu(e), maintenant).map((h) => [e, h])), cle = ([e, h]) => e.id + " " + nomHabitude(h);
     const nouveaux = dejaRappeles ? dus.filter((x) => !dejaRappeles.has(cle(x))) : [];
     dejaRappeles = new Set(dus.map(cle));
     if (!P.actifs() || !nouveaux.length) return;
@@ -3763,7 +3862,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     annonce.append(lien("OK", () => { annonce.hidden = true; }));
     S.rappeler(R.estLaNuit(actifs()[0], maintenant));
   }
-  const aHeure = () => regrouper(actifs().flatMap((e) => habitudesDe(e).filter((h) => h.moment).map((h) => [e, h])));
+  const aHeure = () => regrouper(actifs().flatMap((e) => habitudesDe(e).filter((h) => h.moment && habitudeVue(h)).map((h) => [e, h])));
   function ouvrirAgenda() {
     const plages = R.plagesDe(actifs()[0]);
     const lignes = aHeure().sort((x, y) => plages[x.habitude.moment][0] < plages[y.habitude.moment][0] ? -1 : 1).map((g) => {
@@ -3790,10 +3889,57 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     dans.noeud.addEventListener("change", () => { garder(P.changer(dans.lire())); son.noeud.hidden = !dans.lire() || !S.possible(); if (!dans.lire()) { son.ecrire(false); garder(S.changer({ rappel: false })); } });
     son.noeud.addEventListener("change", () => { garder(S.changer({ rappel: son.lire() })); if (son.lire()) S.ecouter("rappel"); });
     son.noeud.hidden = !P.actifs() || !S.possible();
-    return actifs().length > 0 && el("section", { className: "bloc" }, el("h2", {}, "Rappels"),
+    return actifs().length > 0 && R.HABITUDES.some(themeVu) && el("section", { className: "bloc" }, el("h2", {}, "Rappels"),
       el("p", { className: "doux" }, "Ils suivent vos habitudes. L'app ne peut pas sonner quand elle est fermée : pour cela, envoie les heures dans l'agenda du téléphone."),
       dans.noeud, son.noeud,
       aHeure().length ? bouton("Ajouter à l'agenda du téléphone", ouvrirAgenda) : el("p", { className: "doux" }, "Pour l'agenda, ajoute d'abord une habitude avec un moment, par exemple « Repas à midi ». Cela se fait dans « Vos habitudes »" + (estAdmin() ? "." : ", avec un responsable admin.")));
+  }
+
+  /* ---------- Ce qu'on suit ---------- */
+
+  const NOMS_THEMES = { repas: ["Repas", "biberon"], couche: ["Couche", "lange"], sommeil: ["Sommeil", "sommeil"], loisir: ["Loisir", "jeu"], humeur: ["Humeur", "joyeux"], hygiene: ["Hygiène", "bain"], soin: ["Soin", "soin"], grandir: ["Grandir", "etape"] };
+  const SOUS_THEMES = { soin: "Autre soin", autre: "Autre loisir", tetee: "Tétée au sein" };
+  const parties = (t) => [...R.THEMES[t].principaux, ...(R.THEMES[t].details || [])];
+  const garderCaches = (liste) => appliquer([], Object.assign({}, meta, { caches: liste }));
+  /* Remettre un thème dont tout était retiré le remet en entier : sinon il resterait vide. */
+  function basculerTheme(t) {
+    const cle = "theme:" + t, sans = caches().filter((c) => c !== cle);
+    if (themeVu(t)) {
+      if (Object.keys(NOMS_THEMES).filter(themeVu).length < 2) return annoncer("Garde au moins un thème.");
+      return essayer(() => garderCaches([...sans, cle]));
+    }
+    return essayer(() => garderCaches(R.THEMES[t].principaux.every((c) => sans.includes(c)) ? sans.filter((c) => !parties(t).includes(c)) : sans));
+  }
+  /* Le même bloc au premier lancement et dans les réglages : un appui ajoute ou retire un thème. */
+  function blocThemes(accueil) {
+    const retires = Object.keys(NOMS_THEMES).filter(themeVu).flatMap(parties).filter((c) => !vu(c));
+    return el("section", { className: "bloc" }, el("h2", {}, accueil ? "Que veux-tu suivre ?" : "Ce que tu suis"),
+      el("p", { className: "doux" }, accueil ? "Touche un thème pour le retirer ou le remettre. Tu pourras changer d'avis dans les réglages."
+        : "Un thème retiré disparaît de l'app, sans rien effacer. Il revient avec tout ce qui était noté. Ce choix ne vaut que pour cet appareil."),
+      el("div", { className: "legende themes" }, Object.entries(NOMS_THEMES).map(([t, [nom, dessin]]) => el("button", { type: "button", className: "puce-logo", id: "theme-" + t, "aria-pressed": String(themeVu(t)),
+        onclick: async () => { await basculerTheme(t); const b = document.getElementById("theme-" + t); if (b) b.focus({ preventScroll: true }); } }, logo(dessin, 28), el("span", {}, nom)))),
+      !accueil && retires.length > 0 && el("p", { className: "doux" }, "Retirés aussi : " + retires.map((c) => (SOUS_THEMES[c] || LOGOS[c][0]).toLowerCase()).join(", ") + "."),
+      bouton("Choisir en détail", ouvrirThemes));
+  }
+  function ouvrirThemes() {
+    const choix = Object.entries(NOMS_THEMES).map(([t, [nom, dessin]]) => {
+      const theme = coche(nom, themeVu(t));
+      theme.noeud.insertBefore(logo(dessin, 24), theme.noeud.lastChild);
+      const p = R.THEMES[t], sous = parties(t).length < 2 ? [] : parties(t).map((c) => ({ cle: c, c: coche(SOUS_THEMES[c] || LOGOS[c][0], !caches().includes(c)) }));
+      for (const s of sous) s.c.noeud.insertBefore(logo(s.cle, 20), s.c.noeud.lastChild);
+      const aucun = () => sous.length > 0 && sous.filter((s) => p.principaux.includes(s.cle)).every((s) => !s.c.lire());
+      const zone = el("div", { className: "sous-themes", role: "group", "aria-label": nom + " : détails" }, sous.map((s) => s.c.noeud));
+      const suivre = () => { zone.hidden = !sous.length || !theme.lire(); };
+      theme.noeud.addEventListener("change", () => { if (theme.lire() && aucun()) for (const s of sous) s.c.ecrire(true); suivre(); });
+      /* Sans rien à noter, le thème se retire de lui-même. */
+      zone.addEventListener("change", () => { if (aucun()) { theme.ecrire(false); suivre(); theme.noeud.firstChild.focus(); } });
+      suivre();
+      return { t, theme, sous, noeud: el("section", { className: "bloc theme" }, theme.noeud, zone) };
+    });
+    ouvrir("Ce que tu suis", el("div", { className: "pile" }, el("p", { className: "doux" }, "Décoche ce que tu ne veux pas voir. Rien n'est effacé."), choix.map((x) => x.noeud)), async () => {
+      if (choix.every((x) => !x.theme.lire())) throw new Error("Garde au moins un thème.");
+      await garderCaches(choix.flatMap((x) => [!x.theme.lire() && "theme:" + x.t, ...x.sous.map((s) => !s.c.lire() && s.cle)]).filter(Boolean));
+    });
   }
 
   function blocAmbiance() {
@@ -3875,11 +4021,13 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       rot: "Le bébé a fait son rot. Le bouton « Noter le rot » n'apparaît que dans le quart d'heure après le repas. Ce logo est caché au départ : pour le voir dans l'historique, touche « Filtre », puis « Tout » ou « Rot ».",
       marque: "Le premier biberon d'une nouvelle marque de lait en poudre, pour retrouver la date du changement." }],
     ["Sommeil", "sommeil", { sommeil: "Une sieste ou une nuit. On note l'heure où le bébé s'endort, puis son réveil." }],
-    ["Loisir", "loisir", { jeu: "Un moment de jeu.", decouverte: "Découvrir un objet, un son ou une matière.", promenade: "Une sortie, à pied ou en poussette.", bain: "Le bain, pour se laver ou pour jouer dans l'eau.",
+    ["Loisir", "loisir", { jeu: "Un moment de jeu.", decouverte: "Découvrir un objet, un son ou une matière.", promenade: "Une sortie, à pied ou en poussette.", 
       histoire: "Une histoire racontée.", livre: "Un livre regardé ou lu ensemble.", ecran: "Du temps devant un écran : télévision, tablette ou téléphone.", autre: "Une autre activité, dont on écrit le nom." }],
     ["Humeur", "humeur", { joyeux: "Il sourit, il est de bonne humeur.", rit: "Il rit aux éclats.", calme: "Il est éveillé et tranquille.", calin: "Il veut être dans les bras.", fatigue: "Il bâille ou se frotte les yeux.",
       agite: "Il bouge beaucoup, il a du mal à se poser.", boude: "Il fait la moue.", pleure: "Il pleure." }],
-    ["Soin", "soin", { temperature: "Une température mesurée. Dans l'historique, c'est la plus haute du jour qui s'affiche.", medicament: "Un médicament donné, avec sa dose. L'app ne vérifie pas la dose.", soin: "Un soin, par exemple un bandage ou un lavage de nez." }],
+    ["Hygiène", "hygiene", { bain: "Le bain, avec sa durée si on veut.", toilette: "Une toilette au gant, sans bain.", cheveux: "Les cheveux lavés ou brossés.", visage: "Le visage lavé.", yeux: "Les yeux nettoyés.", nez: "Le nez nettoyé.",
+      oreilles: "Les oreilles nettoyées.", dents: "Les dents ou les gencives brossées.", ongles: "Les ongles coupés.", genitales: "Les parties génitales nettoyées, en dehors du change.", nombril: "Le nombril ou le cordon nettoyé.", creme: "Une crème de tous les jours. Une crème prescrite se note plutôt dans « Soin », comme médicament." }],
+    ["Soin", "soin", { temperature: "Une température mesurée. Dans l'historique, c'est la plus haute du jour qui s'affiche.", medicament: "Un médicament donné, avec sa dose. L'app ne vérifie pas la dose.", soin: "Un soin, par exemple un bandage." }],
     ["Visite médicale", "visite", { visite: "Le poids et la taille, et si tu veux la vue, la pointure, les vaccins ou le prochain rendez-vous. Le bouton est dans la fiche de l'enfant. L'app ne montre ni courbe ni avis." }],
     ["Moment important", "etape", { etape: "Une première fois : premier sourire, premier mot, premier coiffeur… Le bouton est dans la fiche de l'enfant. Une première fois notée n'est plus proposée. Aucun âge n'est indiqué, car chaque enfant avance à son rythme." }]
   ];
@@ -3895,21 +4043,24 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return [entete("Aide", lien("Retour", () => { vue = retourAide; afficher(); scrollTo(0, 0); })),
       el("div", { className: "pile" },
         el("p", {}, "Voici ce que veut dire chaque logo. Les couleurs et les dessins sont les mêmes partout dans l'app."),
-        AIDE.map(([mot, genre, phrases]) => el("section", { className: "bloc" },
+        AIDE.map(([mot, genre, phrases]) => [mot, genre, phrases, Object.keys(phrases).filter(vu)]).filter((x) => x[3].length).map(([mot, genre, phrases, cles]) => el("section", { className: "bloc" },
           el("h2", {}, "Bouton « " + mot + " »"),
-          LOGOS_GENRE[genre].length + Object.keys(phrases).length > 2 && el("p", { className: "doux sur-bouton" }, "Sur le bouton : ", LOGOS_GENRE[genre].map((c) => logo(c, 20))),
-          Object.keys(phrases).map((c) => explique(logo(c, 30), LOGOS[c][0], phrases[c])))),
+          logosGenre(genre).length + cles.length > 2 && el("p", { className: "doux sur-bouton" }, "Sur le bouton : ", logosGenre(genre).map((c) => logo(c, 20))),
+          cles.map((c) => explique(logo(c, 30), LOGOS[c][0], phrases[c])))),
         el("section", { className: "bloc" }, el("h2", {}, "Les signes de l'accueil"),
           explique(rond(true), "Enfant choisi", "Les boutons du bas notent pour lui. Touche sa carte pour l'écarter."),
           explique(rond(false), "Enfant écarté", "Sa carte est estompée. Les boutons du bas ne notent rien pour lui."),
-          explique(el("span", { className: "dodo" }, logo("sommeil", 11)), "Barre violette", "Le bébé a dormi pendant ce temps. Plus la barre est longue, plus il a dormi."),
-          explique(el("span", { className: "humeur h-joyeux" }, logo("joyeux", 14)), "Barre avec un visage", "Une humeur, du début à la fin. Si la fin n'est pas notée après trois heures, seul le visage reste, sans durée."),
+          themeVu("sommeil") && explique(el("span", { className: "dodo" }, logo("sommeil", 11)), "Barre violette", "Le bébé a dormi pendant ce temps. Plus la barre est longue, plus il a dormi."),
+          themeVu("humeur") && explique(el("span", { className: "humeur h-joyeux" }, logo("joyeux", 14)), "Barre avec un visage", "Une humeur, du début à la fin. Si la fin n'est pas notée après trois heures, seul le visage reste, sans durée."),
           explique(el("strong", {}, "18h"), "Les dernières heures", "Le temps descend : le plus ancien est en haut, maintenant est en bas."),
           explique(el("span", { className: "marque" }, logo("pipi", 22), el("sup", {}, "2")), "Petit chiffre", "La même chose a été notée plusieurs fois à peu près au même moment, ici deux fois."),
           explique(el("strong", {}, "+2"), "Plus un nombre", "La place manque : il y a encore deux logos à cet endroit. « Voir la fiche » montre tout."),
-          explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus. Touche le bouton pour les noter. Tu choisis ce qui est prévu dans les réglages de l'enfant."),
+          themeVu("soin") && explique([logo("soin", 20), el("strong", {}, "0/1")], "Soins prévus", "Le nombre de soins notés aujourd'hui, sur ceux qui sont prévus. Touche le bouton pour les noter. Tu choisis ce qui est prévu dans les réglages de l'enfant."),
           explique(el("strong", {}, "…"), "Appui long", "Garde le doigt une demi-seconde sur la carte d'un enfant choisi : sa fiche s'ouvre, comme avec « Voir la fiche »."),
           explique(logo("biberon", 24), "Bouton d'habitude", "Ce qui vient d'habitude ensuite, par exemple « Repas après dodo » ou « Dodo l'après-midi ». Touche-le pour le noter. C'est un rappel choisi dans les réglages, pas un conseil.")),
+        el("section", { className: "bloc" }, el("h2", {}, "Choisir ce que tu suis"),
+          el("p", {}, "Dans les réglages, « Ce que tu suis » retire un thème entier, comme Loisir, ou une partie d'un thème, comme le rot ou les ongles. Les boutons, les logos et les pages qui en parlent disparaissent."),
+          el("p", {}, "Ce qui est déjà noté n'est pas effacé : tout revient si tu remets le thème. Les sauvegardes contiennent toujours tout. Ce choix ne vaut que pour cet appareil.")),
         el("section", { className: "bloc" }, el("h2", {}, "Organiser une journée"),
           el("p", {}, "Dans les réglages, « Vos habitudes » relie une chose à un moment : matin, midi, après-midi, soirée ou nuit. Tu peux changer les heures de chaque moment."),
           el("p", {}, "La fiche de l'enfant montre alors « Sa journée » : ce qui est prévu à chaque moment, et ce qui est déjà noté. Touche une chose pour la noter."),
@@ -3939,6 +4090,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
         bouton("Aide : que veut dire chaque logo ?", ouvrirAide),
         blocInstaller(false),
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
+        blocThemes(false),
         blocAmbiance(),
         blocSons(),
         blocRappels(),
@@ -3959,10 +4111,10 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     return appliquer(objets.map((objet) => ({ collection: "enfants", objet })));
   }
   function ouvrirHabitude(h) {
-    const mots = R.HABITUDES.map((g) => [g, PREVOIR[g]]);
-    const prevoir = choix("Prévoir", mots, h ? h.prevoir : "repas");
+    const mots = R.HABITUDES.filter(themeVu).map((g) => [g, PREVOIR[g]]);
+    const prevoir = choix("Prévoir", mots, h ? h.prevoir : mots[0][0]);
     const moment = choix("À quel moment", [["", "N'importe quand"], ...R.MOMENTS.map((m) => [m, MOMENTS[m][0]])], h ? h.moment || "" : "");
-    const apres = choix("Après", [["", "Rien de précis"], ...mots], h ? h.apres || "" : "sommeil");
+    const apres = choix("Après", [["", "Rien de précis"], ...mots], h ? h.apres || "" : themeVu("sommeil") && mots[0][0] !== "sommeil" ? "sommeil" : "");
     const qui = actifs().map((e) => ({ id: e.id, c: coche(e.prenom, !h || habitudesDe(e).some((x) => R.memeHabitude(x, h))) }));
     ouvrir(h ? "Modifier l'habitude" : "Ajouter une habitude", el("div", { className: "pile" }, prevoir.noeud, moment.noeud, apres.noeud, el("div", { role: "group", "aria-label": "Pour qui ?" }, el("span", { className: "doux" }, "Pour qui ?"), qui.map((q) => q.c.noeud))), async () => {
       const n = { apres: apres.lire() || null, prevoir: prevoir.lire(), moment: moment.lire() || null }, choisis = qui.filter((q) => q.c.lire()).map((q) => q.id);
@@ -3986,9 +4138,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   }
   function blocHabitudes() {
     const liste = [];
-    for (const e of actifs()) for (const h of habitudesDe(e)) if (!liste.some((x) => R.memeHabitude(x, h))) liste.push(h);
-    const proposees = [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => !liste.some((h) => R.memeHabitude(h, p)));
-    return actifs().length > 0 && el("section", { className: "bloc" }, el("h2", {}, "Vos habitudes"),
+    for (const e of actifs()) for (const h of habitudesDe(e)) if (habitudeVue(h) && !liste.some((x) => R.memeHabitude(x, h))) liste.push(h);
+    const proposees = [{ apres: "sommeil", prevoir: "repas" }, { apres: "loisir", prevoir: "sommeil" }].filter((p) => habitudeVue(p) && !liste.some((h) => R.memeHabitude(h, p)));
+    return actifs().length > 0 && R.HABITUDES.some(themeVu) && el("section", { className: "bloc" }, el("h2", {}, "Vos habitudes"),
       el("p", { className: "doux" }, "L'accueil peut rappeler ce que vous prévoyez d'ordinaire. Un bouton apparaît alors sur sa carte, pour noter d'un geste. Il s'efface dès que c'est noté, ou après 3 heures. Avec un moment, il reste affiché pendant ce moment, et la fiche de l'enfant montre sa journée. C'est votre rythme, pas un conseil de l'app. « Jeu » compte tous les loisirs."),
       liste.map((h) => el("button", { type: "button", className: "lien", onclick: () => ouvrirHabitude(h) }, nomHabitude(h) + " (" + actifs().filter((e) => habitudesDe(e).some((x) => R.memeHabitude(x, h))).map((e) => e.prenom).join(", ") + ")")),
       proposees.map((p) => bouton("Activer : " + nomHabitude(p).toLowerCase(), () => essayer(() => changerHabitude(null, p, actifs().map((e) => e.id))))),
@@ -4008,9 +4160,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
           el("p", { className: "doux" }, "Touche un nom pour le changer, dire qui est cette personne, lui donner l'accès admin ou indiquer si elle allaite. Le réglage « Allaité ? » de chaque enfant passe avant."),
           bouton("Ajouter un responsable", ajouterResponsable)),
         blocCode(),
-        el("section", { className: "bloc" }, el("h2", {}, "Soins et médicaments"),
+        (vu("soin") || vu("medicament")) && el("section", { className: "bloc" }, el("h2", {}, "Soins et médicaments"),
           el("p", { className: "doux" }, "Ta liste sert de raccourci pendant la saisie. Elle n'indique aucune dose."),
-          doc.soins.filter((m) => !m.suivi.supprimeLe).sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map((m) =>
+          doc.soins.filter((m) => !m.suivi.supprimeLe && vu(m.genre)).sort((a, b) => a.nom.localeCompare(b.nom, "fr")).map((m) =>
             el("button", { type: "button", className: "lien", onclick: () => ouvrirSoin(m) }, logo(m.genre, 18), " " + m.nom + (m.enfantId === null ? " (pour tous)" : " (pour " + enfantDe(m.enfantId).prenom + ")"))),
           bouton("Ajouter un soin ou un médicament", () => ouvrirSoin())),
         blocHabitudes(),
@@ -4026,7 +4178,8 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
   function ecranBienvenue() {
     const libre = estAdmin() && !codeAdmin();
     return [entete("Bienvenue"), el("div", { className: "pile" },
-      el("p", {}, "Suis les repas, les couches et le sommeil de plusieurs bébés à la fois. Tout reste sur cet appareil."),
+      el("p", {}, "Suis les repas, les couches, le sommeil et bien d'autres choses pour plusieurs bébés à la fois. Tout reste sur cet appareil."),
+      !doc.enfants.length && blocThemes(true),
       libre && bouton("Ajouter un enfant", () => ouvrirEnfant(), "principal"),
       libre && bouton("Restaurer une sauvegarde", importer),
       I.appareil === "iphone" && I.ouverteEnApp() && el("p", {}, "Tu avais déjà noté des enfants dans Safari ? Ils n'ont pas disparu, mais l'app installée ne les voit pas. Dans Safari, ouvre Réglages et touche « Faire une sauvegarde ». Reviens ensuite ici pour la restaurer."),
@@ -4103,7 +4256,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
       if (doc.enfants.length && !confirm("Cette sauvegarde vient d'un autre appareil. Elle va REMPLACER définitivement toutes les données présentes ici. Continuer ?")) return;
       const appareil = { id: R.nouvelId("app"), nom: "Cet appareil" };
       recu.appareils.push(appareil);
-            const m = { personneId: (R.admins(recu)[0] || recu.personnes[0]).id, appareilId: appareil.id, derniereSauvegarde: R.versIso(new Date()), verrou: codeAdmin() };
+            const m = { personneId: (R.admins(recu)[0] || recu.personnes[0]).id, appareilId: appareil.id, derniereSauvegarde: R.versIso(new Date()), verrou: codeAdmin(), caches: caches() };
       await stockage.remplacer(recu, m);
       doc = recu; meta = m; vue = "accueil"; ecartes.clear();
       afficher();
@@ -4128,6 +4281,7 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   const pourQui = el("p", { className: "pour" });
   function afficher() {
+    reglerThemes();
     doc.enfants = R.trierEnfants(doc.enfants);
     if (vue === "fiche" && !actifs().some((e) => e.id === fiche)) vue = "accueil";
     const accueil = vue === "accueil" && actifs().length > 0;
@@ -4138,12 +4292,19 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
     /* Les mêmes boutons sur la fiche : là, ils ne notent que pour cet enfant, sans toucher à la sélection de l'accueil. */
     barre.hidden = !accueil && vue !== "fiche";
     const concernes = vue === "fiche" ? [enfantDe(fiche)].filter(Boolean) : actifs();
-    const boutonCouche = barre.querySelector('[data-genre="couche"]');
-    if (boutonCouche) {
-      boutonCouche.hidden = concernes.length > 0 && concernes.every((e) => e.proprete === "propre");
-      const cles = concernes.some((e) => ["pot", "jour"].includes(e.proprete)) ? ["lange", "pot"] : ["lange"];
-      boutonCouche.firstChild.replaceChildren(...cles.map((c) => logo(c, cles.length > 1 ? 21 : 30)));
+    const boutons = [...barre.querySelectorAll("[data-genre]")];
+    for (const b of boutons) {
+      const genre = b.dataset.genre, couche = genre === "couche";
+      b.hidden = !themeVu(genre) || couche && concernes.length > 0 && concernes.every((e) => e.proprete === "propre");
+      if (b.hidden) continue;
+      const cles = couche && concernes.some((e) => ["pot", "jour"].includes(e.proprete)) ? ["lange", "pot"] : logosGenre(genre);
+      b.firstChild.replaceChildren(...cles.map((c) => logo(c, [0, 30, couche ? 21 : 23, 16][cles.length])));
+      if (genre === "soin") b.setAttribute("aria-label", "+ " + ["soin", "temperature", "medicament"].filter(vu).map((c, i) => i ? LOGOS[c][0].toLowerCase() : LOGOS[c][0]).join(", "));
     }
+    const combien = boutons.filter((b) => !b.hidden).length;
+    barre.lastChild.classList.toggle("serre", combien > 6);
+    barre.lastChild.classList.toggle("large", combien < 4);
+    if (!combien) barre.hidden = true;
     const choisis = (vue === "fiche" ? [enfantDe(fiche)] : selection()).map((e) => e.prenom);
     pourQui.hidden = actifs().length < 2;
     pourQui.textContent = choisis.length ? "Pour : " + new Intl.ListFormat("fr").format(choisis) : "Aucun enfant choisi : touche une carte.";
@@ -4179,9 +4340,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 
   async function demarrer() {
     /* Le même logo que dans l'historique et la frise, avec un mot court. Le nom complet reste lu à voix haute. */
-    barre.append(pourQui, el("div", { className: "rang" }, [["couche", "Couche"], ["repas", "Repas"], ["sommeil", "Sommeil"], ["loisir", "Loisir"], ["humeur", "Humeur"], ["soin", "Soin", "Soin, température, médicament"]]
-      .map(([genre, mot, nom]) => el("button", { type: "button", className: "bouton saisie", "data-genre": genre, "aria-label": "+ " + (nom || mot), onclick: () => saisirDepuisBarre(genre) },
-        el("span", { className: "logos" }, LOGOS_GENRE[genre].map((c) => logo(c, [0, 30, 23, 16][LOGOS_GENRE[genre].length]))), el("span", {}, mot)))));
+    barre.append(pourQui, el("div", { className: "rang" }, [["couche", "Couche"], ["repas", "Repas"], ["sommeil", "Sommeil"], ["loisir", "Loisir"], ["humeur", "Humeur"], ["hygiene", "Hygiène"], ["soin", "Soin"]]
+      .map(([genre, mot]) => el("button", { type: "button", className: "bouton saisie", "data-genre": genre, "aria-label": "+ " + mot, onclick: () => saisirDepuisBarre(genre) },
+        el("span", { className: "logos" }), el("span", {}, mot)))));
     try {
       if (!(await recharger())) {
         const neuf = R.documentVide(new Date());

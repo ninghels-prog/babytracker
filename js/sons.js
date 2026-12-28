@@ -12,7 +12,7 @@
     autre: [[660, 660, 0, 0.22, 0.5, "sine"]],
     rappel: [[784, 784, 0, 0.3, 0.6, "sine"], [988, 988, 0.22, 0.45, 0.55, "sine"]]
   };
-  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["bain", "Bain"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite"], ["etape", "Moment important"], ["autre", "Le reste"]];
+  const NOMS = [["pipi", "Pipi"], ["caca", "Caca"], ["couche", "Couche, sans pipi ni caca"], ["repas", "Repas"], ["rot", "Rot"], ["bain", "Bain, toilette"], ["sommeil", "Dodo"], ["loisir", "Loisir"], ["rires", "Rire, joie"], ["pleurs", "Pleurs, bouderie"], ["soin", "Soin, température, visite, hygiène"], ["etape", "Moment important"], ["autre", "Le reste"]];
   const FORCE = 0.35, estBruit = (cle) => Bruits.NOMS.includes(cle), connu = (cle) => estBruit(cle) || Object.hasOwn(NOTES, cle);
 
   let choix = {};
@@ -31,6 +31,8 @@
     if (e.type === "biberon" || e.type === "allaitement") return ["repas", d.rot === "oui" && "rot"].filter(Boolean);
     if (e.type === "humeur") return [["joyeux", "rit"].includes(d.humeur) ? "rires" : ["pleure", "boude"].includes(d.humeur) ? "pleurs" : "autre"];
     if ((e.type === "loisir" && d.activite === "bain") || (e.type === "etape" && d.cle === "baignade") || (["loisir", "soin"].includes(e.type) && /(^|[^\p{L}])bains?($|[^\p{L}])/iu.test(d.nom || ""))) return ["bain"];
+    /* De l'eau pour ce qui se lave, la note des soins pour le reste. */
+    if (e.type === "hygiene") return [d.gestes.some((g) => ["bain", "toilette", "cheveux", "visage", "genitales"].includes(g)) ? "bain" : "soin"];
     return [["sommeil", "loisir", "etape"].includes(e.type) ? e.type : "soin"];
   }
 

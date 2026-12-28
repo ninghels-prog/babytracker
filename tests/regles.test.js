@@ -190,7 +190,7 @@ test("bilan du jour : couches, repas et rots", () => {
   const l = [rot, a(tetee("t", "lea", 0)), a(evt("c", "lea", "couche", 0, { urine: true, selles: true, posterieurRougeur: 2, posterieurBoutons: null })),
     a(evt("d", "lea", "couche", 0, { urine: true, selles: false, posterieurRougeur: 0 }))];
   assert.deepEqual(R.bilanJour(l, J, J), { biberon: 1, tetee: 1, lange: 2, pipi: 2, caca: 1, peau: 1, rot: 1, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, pot: 0, marque: 0, tempMax: null, ml: 80, sommeil: 0,
-    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, bain: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
+    jeu: 0, decouverte: 0, promenade: 0, histoire: 0, livre: 0, bain: 0, toilette: 0, cheveux: 0, visage: 0, yeux: 0, nez: 0, oreilles: 0, dents: 0, ongles: 0, genitales: 0, nombril: 0, creme: 0, ecran: 0, autre: 0, joyeux: 0, rit: 0, calme: 0, calin: 0, fatigue: 0, agite: 0, boude: 0, pleure: 0 });
   assert.equal(R.bilanJour(l, R.decalerJour(J, 1), J).lange, 0);
 });
 
@@ -486,4 +486,26 @@ test("propreté : petit pot compté à part, habitudes de couche retirées", () 
   assert.deepEqual([n("jour", "23:00"), n("propre", "23:00")], ["couche", ""]);
   assert.deepEqual(R.journee([], e("jour"), T("12:00")).map((m) => m.prevus.length), [1, 1]);
   assert.equal(R.journee([], e("propre"), T("12:00")).length, 1);
+});
+
+test("thèmes suivis : un thème ou une partie retirés se cachent, sans toucher aux saisies", () => {
+  const ev = (type, details) => ({ type, details });
+  assert.ok(R.suivi([], "rot") && R.themeSuivi([], "hygiene"));
+  assert.ok(!R.suivi(["theme:repas"], "rot"));
+  /* Sans pipi ni caca, il n'y a plus rien à noter dans une couche. */
+  assert.ok(!R.themeSuivi(["pipi", "caca"], "couche") && !R.suivi(["pipi", "caca"], "peau"));
+  const biberon = ev("biberon", { rot: "oui" }), couche = ev("couche", { urine: true, selles: true });
+  assert.ok(!R.evenementSuivi(["biberon"], biberon), "le rot ne fait pas revenir un biberon caché");
+  assert.ok(R.evenementSuivi(["pipi"], couche) && !R.evenementSuivi(["theme:couche"], couche));
+  /* Le bain noté en loisir (0.34.0) suit maintenant l'hygiène. */
+  assert.ok(R.evenementSuivi(["theme:loisir"], ev("loisir", { activite: "bain" })) && !R.evenementSuivi(["theme:hygiene"], ev("loisir", { activite: "bain" })));
+  assert.ok(R.evenementSuivi(["bain"], ev("hygiene", { gestes: ["bain", "oreilles"] })));
+  for (const type of ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "visite", "etape", "pot"]) assert.ok(R.evenementSuivi([], ev(type, {})), type);
+});
+
+test("hygiène : au moins un geste connu, une seule fois chacun", () => {
+  const e = (gestes, minutes = null) => ({ id: "x", enfantId: "lea", type: "hygiene", debut: "2026-12-26T18:00:00+01:00", fin: null, note: "", details: { gestes, minutes } });
+  assert.equal(R.erreurEvenement(e(["bain", "genitales"], 15)), null);
+  for (const faux of [e([]), e(["bain", "bain"]), e(["pieds"]), e(["bain"], 0), { ...e([]), details: { minutes: null } }]) assert.ok(R.erreurEvenement(faux));
+  assert.deepEqual(R.logosDe(e(["bain", "yeux"])), ["bain", "yeux"]);
 });

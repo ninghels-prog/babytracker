@@ -411,3 +411,9 @@ button.prevu-nom:disabled { opacity: 1; color: inherit; }
 .rang-boutons.egaux .bouton { flex: 1 1 128px; padding-inline: 6px; }
 .logo.l-pot { fill: var(--vert); } .logo.l-pot .trace { stroke: var(--vert); }
 .enfant { transition: transform .15s; } .enfant.appui { transform: scale(.97); transition: transform .5s; } @media (prefers-reduced-motion: reduce) { .enfant, .enfant.appui { transform: none; transition: none; } }
+.logo:is(.l-toilette, .l-cheveux, .l-visage, .l-yeux, .l-nez, .l-oreilles, .l-dents, .l-ongles, .l-genitales, .l-nombril, .l-creme) { fill: var(--bleu); }
+.logo:is(.l-toilette, .l-cheveux, .l-visage, .l-yeux, .l-nez, .l-oreilles, .l-dents, .l-ongles, .l-genitales, .l-nombril, .l-creme) .trace { stroke: var(--bleu); }
+/* Sept boutons ne tiennent pas en une ligne sur un téléphone : le logo passe à côté du mot, sur deux lignes. */
+@media (max-width: 599px) { .actions .rang.serre { flex-wrap: wrap; } .actions .rang.serre .saisie { flex: 1 1 22%; max-width: none; min-height: 52px; gap: 1px; font-size: .8rem; } .actions .rang.serre .logos { height: 24px; } .actions .rang.serre .logos svg:only-child { width: 23px; height: 23px; } }
+.legende.themes { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 10px; } .themes .puce-logo[aria-pressed="false"] { opacity: .6; border-style: dashed; } .themes .puce-logo[aria-pressed="false"] span { text-decoration: line-through; }
+.theme { padding: 8px 12px; } .theme > .coche { font-weight: 600; } .sous-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 8px; padding-left: 6px; } .theme .logo { flex: none; }

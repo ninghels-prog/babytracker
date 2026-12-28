@@ -9,10 +9,12 @@
   const VERSION_FORMAT = 2;
   const COLLECTIONS = ["fratries", "enfants", "personnes", "acces", "appareils", "soins", "evenements"];
   const COULEURS = ["orange", "bleu", "vert", "violet", "rose", "ocre"];
-  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot"];
+  const TYPES = ["biberon", "allaitement", "couche", "sommeil", "temperature", "medicament", "soin", "loisir", "humeur", "visite", "etape", "pot", "hygiene"];
   /* Absent : couches. « jour » : propre le jour, couche la nuit. « propre » : plus de suivi des pipis et des cacas, sans rien effacer. */
   const PROPRETES = ["pot", "jour", "propre"];
   const ACTIVITES = ["jeu", "decouverte", "promenade", "histoire", "livre", "bain", "ecran", "autre"];
+  /* Une même toilette peut avoir plusieurs gestes. Le bain était une activité de loisir en 0.34.0 : ces saisies restent valables et comptent ici. */
+  const HYGIENE = ["bain", "toilette", "cheveux", "visage", "yeux", "nez", "oreilles", "dents", "ongles", "genitales", "nombril", "creme"];
   /* Mesures gardées en nombres entiers : grammes et millimètres. [plus petite valeur, plus grande, message] */
   const MESURES = {
     poids: [300, 150000, "Écris le poids en kilos, par exemple 4,25."],
@@ -26,6 +28,27 @@
   const ETAPES = ["sourire", "rire", "retourne", "assis", "quatrepattes", "debout", "pas", "mot", "dent", "repas", "nuit", "coiffeur", "baignade", "creche", "autre"];
   /* Ce qu'on observe, sans l'interpréter. */
   const HUMEURS = ["joyeux", "rit", "calme", "calin", "fatigue", "agite", "boude", "pleure"];
+  /* Ce qu'on peut choisir de suivre. « principaux » : sans aucun d'eux, le thème n'a plus rien à noter. « suite » : ce qui n'a pas son propre réglage. */
+  const THEMES = {
+    repas: { principaux: ["tetee", "biberon"], details: ["rot", "marque"] },
+    couche: { principaux: ["pipi", "caca"], details: ["peau"], suite: ["lange", "pot"] },
+    sommeil: { principaux: ["sommeil"] },
+    hygiene: { principaux: HYGIENE },
+    loisir: { principaux: ACTIVITES.filter((a) => a !== "bain") },
+    humeur: { principaux: HUMEURS },
+    soin: { principaux: ["temperature", "medicament", "soin"] },
+    grandir: { principaux: ["visite", "etape"] }
+  };
+  const THEME_DE = {};
+  for (const [t, x] of Object.entries(THEMES)) for (const c of [...x.principaux, ...(x.details || []), ...(x.suite || [])]) THEME_DE[c] = t;
+  /* « caches » : la liste de ce qu'on ne suit pas, « theme:repas » ou « rot ». Une nouveauté de l'app se voit donc d'abord. */
+  const themeSuivi = (caches, theme) => !caches.includes("theme:" + theme) && THEMES[theme].principaux.some((c) => !caches.includes(c));
+  const suivi = (caches, cle) => themeSuivi(caches, THEME_DE[cle]) && !caches.includes(cle);
+  /* Une saisie se voit si une des choses qu'elle note est suivie. Un repas dépend de son type : le rot seul ne suffit pas. */
+  function evenementSuivi(caches, e) {
+    const l = logosDe(e);
+    return estRepas(e) ? suivi(caches, l[0]) : l.length ? l.some((c) => suivi(caches, c)) : suivi(caches, "lange");
+  }
   const HEURE = 3600000;
   const JOUR = 24 * HEURE;
 
@@ -187,7 +210,7 @@
 
   /* Habitudes choisies par les parents : « après X, prévoir Y », « prévoir Y à tel moment », ou les deux. L'app rappelle, elle ne conseille pas.
      Une habitude attend dès que X est fini, jusqu'à ce que Y soit noté, ou pendant trois heures au plus. */
-  const HABITUDES = ["repas", "sommeil", "couche", "loisir"];
+  const HABITUDES = ["repas", "sommeil", "couche", "hygiene", "loisir"];
   const DELAI_HABITUDE = 3 * HEURE;
   const habitudeValide = (h) => !!h && HABITUDES.includes(h.prevoir) && (!h.apres || HABITUDES.includes(h.apres) && h.apres !== h.prevoir) && (!h.moment || MOMENTS.includes(h.moment)) && !!(h.apres || h.moment);
   const memeHabitude = (a, b) => (a.apres || null) === (b.apres || null) && a.prevoir === b.prevoir && (a.moment || null) === (b.moment || null);
@@ -200,7 +223,7 @@
       if (!h.apres) return !noteDans(evenements, enfant.id, h.prevoir, p, maintenant);
       const x = dernier(evenements, enfant.id, est(h.apres));
       if (!x || x.type === "sommeil" && !x.fin) return false;
-      const fini = x.fin ? Date.parse(x.fin) : debut(x) + (x.type === "loisir" ? x.details.minutes || 0 : 0) * 60000;
+      const fini = x.fin ? Date.parse(x.fin) : debut(x) + (x.type === "loisir" || x.type === "hygiene" ? x.details.minutes || 0 : 0) * 60000;
       if (+maintenant < fini || +maintenant >= fini + DELAI_HABITUDE) return false;
       const y = dernier(evenements, enfant.id, est(h.prevoir));
       return !y || debut(y) < debut(x) && !(y.type === "sommeil" && !y.fin);
@@ -321,6 +344,7 @@
     if (["sommeil", "temperature", "medicament", "soin", "visite", "etape"].includes(e.type)) return [e.type];
     if (e.type === "loisir") return [d.activite];
     if (e.type === "humeur") return [d.humeur];
+    if (e.type === "hygiene") return d.gestes;
     if (e.type === "pot") return d.urine || d.selles ? [d.urine && "pipi", d.selles && "caca"].filter(Boolean) : ["pot"];
     if (e.type === "couche") return [d.urine && "pipi", d.selles && "caca", (d.posterieurRougeur > 0 || d.posterieurBoutons > 0) && "peau"].filter(Boolean);
     return [e.type === "biberon" ? "biberon" : "tetee", d.rot === "oui" && "rot"].filter(Boolean);
@@ -331,7 +355,7 @@
   function bilanEntre(evenements, de, a, maintenant) {
     const r = { biberon: 0, tetee: 0, lange: 0, pipi: 0, caca: 0, peau: 0, rot: 0, temperature: 0, medicament: 0, soin: 0, visite: 0, etape: 0, pot: 0, tempMax: null, ml: 0, sommeil: dureeSommeil(evenements, de, a, maintenant) };
     r.marque = changementsLait(evenements).filter((c) => Date.parse(c.depuis) >= +de && Date.parse(c.depuis) < +a).length;
-    for (const k of [...ACTIVITES, ...HUMEURS]) r[k] = 0;
+    for (const k of [...ACTIVITES, ...HYGIENE, ...HUMEURS]) r[k] = 0;
     for (const e of evenements) {
       if (e.suivi.supprimeLe || e.type === "sommeil" || debut(e) < +de || debut(e) >= +a) continue;
       for (const l of logosDe(e)) if (l !== "pot") r[l]++;
@@ -458,6 +482,10 @@
       if (d.cle === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Écris le nom de ce moment.";
     }
     if (e.type === "humeur" && !HUMEURS.includes(d.humeur)) return "Choisis une humeur.";
+    if (e.type === "hygiene") {
+      if (!Array.isArray(d.gestes) || !d.gestes.length || new Set(d.gestes).size !== d.gestes.length || d.gestes.some((x) => !HYGIENE.includes(x))) return "Choisis au moins une chose.";
+      if (d.minutes !== null && !entier(d.minutes, 1, 180)) return "La durée du bain va de 1 à 180 minutes. Laisse à zéro si tu ne veux pas la noter.";
+    }
     if (e.type === "loisir") {
       if (!ACTIVITES.includes(d.activite)) return "Choisis une activité.";
       if (d.activite === "autre" ? typeof d.nom !== "string" || !d.nom.trim() || d.nom.length > 60 : d.nom !== null) return "Indique le nom de l'activité.";
@@ -616,5 +644,5 @@
 
   return { VERSION_FORMAT, COLLECTIONS, COULEURS, TYPES, JOUR, nouvelId, versIso, documentVide, suiviNeuf, reviser, trierEnfants,
     estRepas, vivants, mlBus, dernier, consommation, resumeEnfant, duree, erreurEvenement, erreurDocument, fusionner, age, echelleBiberon, repasRegle, repasPropose,
-    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
+    decalerJour, dureeSommeil, logosDe, bilanJour, peutNoterRot, migrer, cleNom, memeSoin, soinsPour, soinsPrevus, erreurPrevu, derniereFois, nouvelleResponsable, admins, ACTIVITES, HYGIENE, THEMES, THEME_DE, themeSuivi, suivi, evenementSuivi, HUMEURS, PROPRETES, ETAPES, historiqueMesure, ecartEtonnant, etapesDe, etapesOffertes, premierCoiffeur, finVue, MOMENTS, PLAGES, plagesDe, plageValide, estLaNuit, journee, trancheEcran, repasEntier, rotProposable, changementsLait, HABITUDES, habitudeValide, memeHabitude, attentes, supprimerEnfant, supprimesDans, fusionnerSans, QUALITES, trancheAge, photoValide, bilanEntre, totalTetee, plusRecent };
 });

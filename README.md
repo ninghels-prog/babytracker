@@ -1,4 +1,4 @@
-# BabyTracker Multi, version 0.34.0
+# BabyTracker Multi, version 0.35.0
 
 Une app pour noter les repas, les couches, le sommeil, les soins et les loisirs de plusieurs bébés
 à la fois. Elle est pensée d'abord pour les jumeaux, les triplés et plus.
@@ -93,6 +93,7 @@ Depuis 0.31.0 : événement `visite` (`poids` en grammes, `taille` et `crane` en
 
 Depuis 0.32.0 : `proprete` sur la fiche d'un enfant (`pot`, `jour`, `propre`, ou vide pour les couches) et événement `pot` (`urine`, `selles`, les deux à faux pour un essai).
 Depuis 0.34.0 : `bain` parmi les activités de loisir.
+Depuis 0.35.0 : événement `hygiene` (`gestes`, une liste parmi `bain, toilette, cheveux, visage, yeux, nez, oreilles, dents, ongles, genitales, nombril, creme`, et `minutes` pour le bain). L'activité `bain` de la 0.34.0 reste lisible. Les thèmes non suivis sont dans `meta.caches`, sur l'appareil.
 La personne qui utilise l'appareil, l'ambiance choisie et le code admin sont notés sur l'appareil, pas dans la sauvegarde.
 Les fichiers au format 1 sont convertis à la lecture. Les sauvegardes des versions précédentes restent valables.
 
