@@ -1,7 +1,9 @@
 (function () {
   "use strict";
   const R = self.Regles, A = self.Ambiance, V = self.Verrou, I = self.Installation, M = self.MiseAJour, S = self.Sons, P = self.Rappels, E = self.Echange;
-  const stockage = self.Stockage.stockageLocal("babytracker-multi");
+  const B = self.Stockage;
+  let base = B.BASE, stockage = B.stockageLocal(base);
+  let familles = []; /* les suivis présents sur ce téléphone : { base, doc, meta }, chacun dans sa propre base */
   const ecran = document.getElementById("ecran");
   const barre = document.getElementById("actions");
   const annonce = document.getElementById("annonce");
@@ -92,16 +94,19 @@
   let surDonnees = null; /* ce qu'une feuille ouverte doit redessiner quand les données changent */
   /* On écrit d'abord sur l'appareil, et l'écran ne change que si l'écriture a réussi. */
   async function appliquer(changements, nouvelleMeta) {
+    /* La famille affichée peut changer pendant l'écriture : la suite ne touche que celle-ci. */
+    const s = stockage, d = doc;
     try {
-      await stockage.enregistrer(changements, nouvelleMeta);
+      await s.enregistrer(changements, nouvelleMeta);
     } catch (e) {
       console.error(e);
       throw new Error("L'enregistrement a échoué : rien n'a été sauvegardé. Vérifie l'espace libre du téléphone, puis réessaie.");
     }
+    if (s !== stockage) return;
     if (nouvelleMeta) meta = nouvelleMeta;
     for (const { collection, objet } of changements) {
-      const i = doc[collection].findIndex((o) => o.id === objet.id);
-      if (i < 0) doc[collection].push(objet); else doc[collection][i] = objet;
+      const i = d[collection].findIndex((o) => o.id === objet.id);
+      if (i < 0) d[collection].push(objet); else d[collection][i] = objet;
     }
     afficher();
     if (surDonnees) surDonnees();
@@ -1473,7 +1478,7 @@
   function ecranAccueil() {
     const maintenant = new Date();
     return [entete("Aujourd'hui", lien("Historique", aller("historique")), lien("Réglages", aller("reglages")), el("button", { type: "button", className: "lien aide", "aria-label": "Aide : que veut dire chaque logo ?", onclick: ouvrirAide }, el("span", { "aria-hidden": "true" }, "?"))),
-      el("div", { className: "pile" }, rappelRetrait(), rappelMaj(), blocInstaller(true), rappelSauvegarde(maintenant),
+      el("div", { className: "pile" }, choixFamille(), rappelRetrait(), rappelMaj(), blocInstaller(true), rappelSauvegarde(maintenant),
         el("div", { className: "enfants n" + colonnesAccueil() }, actifs().map((e) => carteEnfant(e, maintenant))))];
   }
 
@@ -1967,25 +1972,37 @@
     const n = nombre(libelle, valeur, 1);
     return { noeud: n.noeud, lire() { const h = n.lire(); if (!Number.isInteger(h) || h < 1 || h > 168) throw new Error("Une garde dure de 1 à 168 heures."); return h; } };
   };
+  const deQui = (ids) => new Intl.ListFormat("fr").format(ids.map(enfantDe).filter(Boolean).map((e) => e.prenom));
   /* Droits proposés : ceux que la personne qui utilise ce téléphone peut donner. Sans admin, seulement une garde. */
   function saisieDroits(d, avecAdmin) {
     const cles = Object.keys(PROFILS).filter((c) => (c !== "admin" || avecAdmin) && (estAdmin() || c === "garde"));
     const explique = el("p", { className: "doux" }), heures = heuresGarde(d && d.jusqua ? (d.fini ? "Heures à redonner" : "Heures à ajouter") : "Durée de la garde, en heures", d && d.jusqua ? null : 6);
     const c = choix("Ses droits", cles.map((k) => [k, PROFILS[k][0]]), d ? d.profil : cles[0], () => suivre());
-    const suivre = () => { explique.textContent = PROFILS[c.lire()][1] + (d && d.jusqua && c.lire() === "garde" ? " " + (d.fini ? "Terminée le " : "Prévue jusqu'au ") + quandCourt({ debut: d.jusqua }) + "." : ""); heures.noeud.hidden = c.lire() !== "garde"; };
+    const deja = d && d.enfants, qui = actifs().map((e) => ({ id: e.id, c: coche(e.prenom, !deja || deja.includes(e.id)) }));
+    const partage = el("div", { role: "group", "aria-label": "Enfants partagés" }, el("span", { className: "doux" }, "Enfants partagés"), qui.map((q) => q.c.noeud),
+      el("p", { className: "doux" }, "Les autres enfants n'apparaissent pas sur son téléphone. Une note qui cite un autre prénom est transmise telle quelle."));
+    const auChoix = () => (qui.length > 1 || !!deja) && ["proche", "garde", "lecture"].includes(c.lire());
+    const suivre = () => { partage.hidden = !auChoix(); explique.textContent = PROFILS[c.lire()][1] + (d && d.jusqua && c.lire() === "garde" ? " " + (d.fini ? "Terminée le " : "Prévue jusqu'au ") + quandCourt({ debut: d.jusqua }) + "." : ""); heures.noeud.hidden = c.lire() !== "garde"; };
     suivre();
-    return { noeud: el("div", { className: "pile questions" }, c.noeud, explique, heures.noeud),
+    return { noeud: el("div", { className: "pile questions" }, c.noeud, explique, partage, heures.noeud),
+      /* null : tous les enfants, y compris ceux ajoutés plus tard. */
+      enfants() {
+        if (!auChoix()) return null;
+        const oui = qui.filter((q) => q.c.lire()).map((q) => q.id), caches = (deja || []).filter((id) => !qui.some((q) => q.id === id) && enfantDe(id));
+        if (!oui.length) throw new Error("Choisis au moins un enfant à partager.");
+        return oui.length === qui.length && !(deja && qui.length < 2) ? null : [...oui, ...caches];
+      },
       profil: () => c.lire(),
       /* null : la garde en cours ne change pas. */
       heures: () => c.lire() !== "garde" ? null : d && d.jusqua && !heures.noeud.querySelector("input").value.trim() ? null : heures.lire() };
   }
-  const droitsLus = (p) => { const d = droitsDe(p); return PROFILS[d.profil][0].toLowerCase() + (d.jusqua ? d.fini ? ", terminée" : " jusqu'au " + quandCourt({ debut: d.jusqua }) : ""); };
+  const droitsLus = (p) => { const d = droitsDe(p); return PROFILS[d.profil][0].toLowerCase() + (d.jusqua ? d.fini ? ", terminée" : " jusqu'au " + quandCourt({ debut: d.jusqua }) : "") + (d.enfants ? ", pour " + (deQui(d.enfants) || "aucun enfant") : ""); };
   /* Une fiche d'avant 0.11.0 n'a pas de suivi. */
-  function objetsAcces(personneId, profil, heures) {
-    const siens = doc.acces.filter((a) => a.personneId === personneId), le = new Date();
-    if (profil === "garde" && heures === null) return [];
-    if (!siens.length) return [{ collection: "acces", objet: Object.assign({ id: R.nouvelId("acc"), personneId, portee: "tout", fratrieIds: [] }, R.accesPour(profil, heures, null, le), { suivi: R.suiviNeuf(meta, le) }) }];
-    return siens.map((a) => [a, R.accesPour(profil, heures, a, le)]).filter(([a, n]) => Object.keys(n).some((k) => (a[k] || null) !== (n[k] || null)))
+  /* « enfants » : les seuls enfants partagés, null pour tous, ou rien pour ne pas changer ce choix. */
+  function objetsAcces(personneId, profil, heures, enfants) {
+    const siens = doc.acces.filter((a) => a.personneId === personneId), le = new Date(), partage = enfants === undefined ? {} : { enfantIds: enfants };
+    if (!siens.length) return [{ collection: "acces", objet: Object.assign({ id: R.nouvelId("acc"), personneId, portee: "tout", fratrieIds: [] }, R.accesPour(profil, heures, null, le), partage, { suivi: R.suiviNeuf(meta, le) }) }];
+    return siens.map((a) => [a, Object.assign(profil === "garde" && heures === null ? {} : R.accesPour(profil, heures, a, le), partage)]).filter(([a, n]) => Object.keys(n).some((k) => R.stable(a[k] || null) !== R.stable(n[k] || null)))
       .map(([a, n]) => ({ collection: "acces", objet: a.suivi ? reviser(a, n) : Object.assign({}, a, n, { suivi: R.suiviNeuf(meta, le) }) }));
   }
   const SANS_RESEAU = "Il n'y a pas de serveur : un changement de droits n'arrive sur l'autre téléphone qu'au prochain échange. La fin d'une garde, elle, agit seule, d'après l'heure de ce téléphone. Rien n'empêche une capture d'écran.";
@@ -2004,7 +2021,7 @@
       const profil = droitsChoisis.profil(), heures = droitsChoisis.heures();
       if (profil !== "admin" && !R.admins(doc).some((x) => x.id !== p.id)) throw new Error("Il faut au moins un responsable avec l'accès admin.");
       const objet = reviser(actuel(), { nom: nom.value.trim(), qualite: qualite.lire(), allaite: { oui: true, non: false }[allaite.lire()] ?? null });
-      await appliquer([{ collection: "personnes", objet }, ...objetsAcces(p.id, profil, heures)]);
+      await appliquer([{ collection: "personnes", objet }, ...objetsAcces(p.id, profil, heures, droitsChoisis.enfants())]);
     }, { supprimer: p.id !== responsable().id && (async () => {
       await ranger(reviser(actuel(), { supprimeLe: R.versIso(new Date()) }));
       annoncer(p.nom + " : retiré. Son téléphone le saura au prochain échange.", () => essayer(() => ranger(reviser(actuel(), { supprimeLe: null }))));
@@ -2420,6 +2437,8 @@
     return [entete("Réglages", lien("Retour", aller("accueil"))),
       el("div", { className: "pile" },
         bouton("Aide : que veut dire chaque logo ?", ouvrirAide),
+        familles.length > 1 && el("section", { className: "bloc" }, el("h2", {}, "Familles suivies"), choixFamille(),
+          el("p", { className: "doux" }, "Chaque famille est séparée : ses réglages, ses rappels et ses échanges ne concernent qu'elle. Les rappels ne marchent que pour la famille affichée.")),
         blocInstaller(false),
         meta.membre ? el("section", { className: "bloc" }, el("h2", {}, "Ce téléphone"), el("p", {}, "Utilisé par " + nomComplet(responsable(), droitsLus(responsable())) + ".")) :
         responsables().length > 1 && el("section", { className: "bloc" }, qui.noeud),
@@ -2440,18 +2459,22 @@
     el("p", { className: "doux" }, "Mets en commun ce qui est noté sur deux téléphones, avec un code à scanner. Aucun compte, aucune connexion Internet."),
     bouton("Échanger avec un autre téléphone", () => ouvrirEchange(), "principal"),
     peutRegler() ? [bouton("Inviter un membre", () => enAdmin(() => ouvrirEchange(inviter))), el("p", { className: "doux" }, "Pour un nouveau téléphone : tu choisis la personne et ses droits, puis elle scanne ton code.")]
-      : el("p", { className: "doux" }, "Pour inviter une nouvelle personne, demande à un admin ou à un responsable permanent."));
+      : el("p", { className: "doux" }, "Pour inviter une nouvelle personne, demande à un admin ou à un responsable permanent."),
+    el("h3", {}, "À distance"), el("p", { className: "doux" }, "Un petit fichier chiffré, à envoyer par messagerie ou par mail. Chacun envoie le sien."),
+    bouton("Envoyer mes nouveautés", () => ouvrirEchange(envoyerNouveautes)), bouton("Ouvrir un fichier reçu", ouvrirRecu));
 
   /* L'accès est fini : l'app ne montre plus les saisies. Celles qui restent à rendre passent encore par un échange. */
   const texteDus = (n) => n > 1 ? n + " saisies faites ici n'ont pas encore été rendues à la famille." : "Une saisie faite ici n'a pas encore été rendue à la famille.";
   function ecranFini() {
     const moi = responsable(), d = droitsDe(moi), autres = responsables().filter((p) => p.id !== moi.id && !droitsDe(p).fini), dus = E.aRendre(doc, meta).length;
     const qui = !meta.membre && autres.length > 0 && choix("Quelqu'un d'autre utilise cet appareil ?", autres.map((p) => [p.id, nomComplet(p)]), null, () => essayer(() => appliquer([], Object.assign({}, meta, { personneId: qui.lire() }))));
-    return [entete(d.retire ? "Accès retiré" : "Garde terminée"), el("div", { className: "pile" },
+    return [entete(d.retire ? "Accès retiré" : "Garde terminée"), el("div", { className: "pile" }, choixFamille(),
       el("p", {}, d.retire ? moi.nom + " n'a plus accès à ce suivi." : "La garde de " + moi.nom + " s'est terminée le " + new Date(d.jusqua).toLocaleString("fr-BE", { dateStyle: "long", timeStyle: "short" }) + "."),
       dus > 0 && el("p", {}, el("strong", {}, texteDus(dus))),
       el("p", {}, "Montre ton code à un parent, puis scanne le sien. " + (d.retire ? "" : "Il reçoit tes saisies, et peut te redonner des heures.")),
       bouton("Montrer mon code", () => ouvrirEchange(montrerCode), "principal"), bouton("Scanner le code d'un parent", () => ouvrirEchange(scannerCode)),
+      el("p", {}, "À distance : envoie un fichier au parent, puis ouvre le sien."),
+      bouton("Envoyer mes nouveautés", () => ouvrirEchange(envoyerNouveautes)), bouton("Ouvrir un fichier reçu", ouvrirRecu),
       qui && el("section", { className: "bloc" }, qui.noeud),
       meta.membre && bouton("Effacer les données de cette famille", quitter, "danger"))];
   }
@@ -2461,11 +2484,51 @@
     return essayer(async () => { await toutVider(); annoncer("Les données de la famille sont effacées de ce téléphone."); });
   }
   async function toutVider() {
+    /* D'autres familles sont suivies ici : celle-ci disparaît, les autres ne changent pas. */
+    if (familles.length > 1) {
+      const partie = base;
+      await stockage.remplacer(null);
+      familles = familles.filter((f) => f.base !== partie);
+      await montrerFamille(familles[0].base);
+      await B.supprimerBase(partie);
+      return;
+    }
     const neuf = R.documentVide(new Date());
     await garderTout(neuf.doc, neuf.meta);
     vue = "accueil"; ecartes.clear();
     afficher();
   }
+
+  /* ---------- Plusieurs familles sur le même téléphone ---------- */
+
+  const nomFamille = (d, m) => { const l = d.enfants.filter((e) => e.statut === "actif").map((e) => e.prenom); return (l.length ? new Intl.ListFormat("fr").format(l) : "Famille sans enfant") + (R.droits(d, m.personneId, new Date()).fini ? " (terminé)" : ""); };
+  const familleIci = (f) => f.base === base ? { base, doc, meta } : f;
+  async function chargerFamilles() {
+    const { bases, courante } = await B.lireFamilles();
+    familles = [];
+    for (const b of bases) { const lu = await B.stockageLocal(b).charger(); if (lu) familles.push({ base: b, doc: R.migrer(lu.doc), meta: lu.meta }); }
+    const f = familles.find((x) => x.base === courante) || familles[0];
+    if (f) { base = f.base; stockage = B.stockageLocal(base); }
+  }
+  /* Tout ce qui était à l'écran concernait l'autre famille : on repart de l'accueil, sans rien garder. */
+  async function montrerFamille(b) {
+    familles = familles.map(familleIci);
+    base = b; stockage = B.stockageLocal(b);
+    await recharger();
+    familles = familles.map(familleIci);
+    annonce.hidden = true; clearTimeout(minuterie);
+    vue = "accueil"; fiche = null; ouvert = ficheEntiere = false; ecartes.clear(); horsVue = new Set(); dejaRappeles = null;
+    await B.ecrireFamilles(familles.map((f) => f.base), base);
+    afficher();
+  }
+  async function ajouterFamille() {
+    const b = B.BASE + "-" + R.nouvelId("fam"), neuf = R.documentVide(new Date()), s = B.stockageLocal(b), m = Object.assign({}, neuf.meta, { caches: caches() });
+    await s.remplacer(neuf.doc, m);
+    familles = [...familles.map(familleIci), { base: b, doc: neuf.doc, meta: m }];
+    await montrerFamille(b);
+  }
+  const choixFamille = () => familles.length > 1 && el("div", { className: "puces familles", role: "group", "aria-label": "Famille affichée" }, familles.map(familleIci).map((f) =>
+    el("button", { type: "button", className: "bouton", "aria-pressed": String(f.base === base), onclick: () => f.base !== base && essayer(() => montrerFamille(f.base)) }, nomFamille(f.doc, f.meta))));
 
   /* Une habitude de la famille est dans la fiche de chaque enfant : elle passe aux autres téléphones avec l'échange.
      Une habitude gardée ici est dans « meta », avec les enfants concernés : elle ne part ni dans un échange ni dans une sauvegarde. */
@@ -2576,7 +2639,7 @@
 
   function ecranBienvenue() {
     const libre = peutRegler() && !codeAdmin();
-    return [entete("Bienvenue"), el("div", { className: "pile" },
+    return [entete("Bienvenue"), el("div", { className: "pile" }, choixFamille(),
       el("p", {}, "Suis les repas, les couches, le sommeil et bien d'autres choses pour plusieurs bébés à la fois. Tout reste sur cet appareil."),
       !doc.enfants.length && blocThemes(true),
       libre && bouton("Ajouter un enfant", () => ouvrirEnfant(), "principal"),
@@ -2635,14 +2698,9 @@
   }
 
   function importer() {
-    const entree = el("input", { type: "file", accept: ".json,application/json", hidden: true });
-    entree.addEventListener("cancel", () => entree.remove());
-    entree.addEventListener("change", () => essayer(async () => {
-      const fichier = entree.files[0];
-      entree.remove();
-      if (!fichier) return;
-      let recu;
-      try { recu = R.migrer(JSON.parse(await fichier.text())); } catch (e) { throw new Error("Ce fichier n'est pas lisible. Rien n'a été modifié."); }
+    choisirFichier(".json,application/json,.txt,text/plain", async (lu) => {
+      if (E.estScelle(lu)) return ouvrirNouveautes(lu);
+      const recu = R.migrer(lu);
       const erreur = R.erreurDocument(recu);
       if (erreur) throw new Error(erreur + " Rien n'a été modifié.");
 
@@ -2656,9 +2714,7 @@
         el("p", {}, "Aucun des deux ne se défait : en cas de doute, fais d'abord une sauvegarde de ce téléphone.")),
         ["Remplacer", async () => { if (confirm("Effacer définitivement toutes les données présentes ici et les REMPLACER par la sauvegarde ?")) { await remplacerTout(recu); feuille.close(); } }, "danger"],
         ["Réunir", () => reunirFichier(recu), "principal"]);
-    }));
-    document.body.append(entree);
-    entree.click();
+    });
   }
   /* Un fichier suit le même chemin qu'un échange par codes, avec les mêmes questions. */
   async function reunirFichier(recu) {
@@ -2678,8 +2734,9 @@
   }
 
   function toutEffacer() {
-    if (!confirm("Effacer définitivement tous les enfants et toutes les saisies de cet appareil ? Cette action ne peut pas être annulée.")) return;
+    if (!confirm(familles.length > 1 ? "Effacer définitivement de cet appareil la famille affichée (" + nomFamille(doc, meta) + ") et toutes ses saisies ? Les autres familles ne changent pas. Cette action ne peut pas être annulée." : "Effacer définitivement tous les enfants et toutes les saisies de cet appareil ? Cette action ne peut pas être annulée.")) return;
     return essayer(async () => {
+      if (familles.length > 1) { await toutVider(); return annoncer("Cette famille est effacée de l'appareil."); }
       const neuf = R.documentVide(new Date());
       await stockage.remplacer(neuf.doc, neuf.meta);
       doc = neuf.doc; meta = neuf.meta; vue = "accueil"; ecartes.clear();
@@ -2709,7 +2766,7 @@
   }
   function ouvrirEchange(debut) {
     if (feuille.open) feuille.close();
-    const e = echange = { recu: null, invite: null, stop: null, arreter() { if (this.stop) this.stop(); this.stop = null; } };
+    const e = echange = { recu: null, invite: null, vers: null, fichier: false, stop: null, arreter() { if (this.stop) this.stop(); this.stop = null; } };
     (debut || debutEchange)();
     feuille.addEventListener("close", () => { e.arreter(); if (echange === e) echange = null; afficher(); }, { once: true });
   }
@@ -2719,7 +2776,7 @@
       el("p", {}, "Mets les deux téléphones côte à côte. L'un montre un code, l'autre le scanne, puis on inverse. Aucun compte, aucune connexion Internet."),
       sansCode() || [bouton("Montrer mon code", montrerCode, "principal"), bouton("Scanner l'autre téléphone", scannerCode)],
       el("p", { className: "doux" }, "Une nouvelle personne, ou un téléphone encore vide ? Un admin utilise plutôt « Inviter un membre », dans les réglages."),
-      el("p", { className: "doux" }, "À distance, ou pour les photos : fais une sauvegarde dans les réglages, envoie le fichier, puis restaure-le sur l'autre téléphone. L'app réunit les deux suivis de la même façon."),
+      el("p", { className: "doux" }, "À distance : « Envoyer mes nouveautés », dans les réglages. Pour les photos : une sauvegarde, à restaurer sur l'autre téléphone."),
       el("p", { className: "doux" }, "Ces codes contiennent des données de santé non chiffrées : ne les montre qu'à une personne de confiance, et ne les prends pas en photo.")));
   }
 
@@ -2733,7 +2790,7 @@
     const suivre = () => {
       const p = doc.personnes.find((x) => x.id === qui.lire());
       neuf.hidden = !!p; rappel.hidden = !p;
-      if (p) { const d = droitsDe(p); encore.noeud.hidden = !d.jusqua; rappel.textContent = p.nom + " : " + PROFILS[d.profil][0].toLowerCase() + ". " + PROFILS[d.profil][1]; }
+      if (p) { const d = droitsDe(p); encore.noeud.hidden = !d.jusqua; rappel.textContent = p.nom + " : " + PROFILS[d.profil][0].toLowerCase() + (d.enfants ? ", pour " + deQui(d.enfants) : "") + ". " + PROFILS[d.profil][1]; }
       else encore.noeud.hidden = true;
     };
     suivre();
@@ -2743,11 +2800,11 @@
       if (!id) {
         if (!nom.value.trim()) throw new Error("Écris son nom.");
         if (responsables().some((p) => R.cleNom(p.nom) === R.cleNom(nom.value))) throw new Error("Ce nom existe déjà : choisis cette personne dans la liste, ou précise le nom.");
-        const profil = droitsChoisis.profil(), heures = droitsChoisis.heures();
+        const profil = droitsChoisis.profil(), heures = droitsChoisis.heures(), enfants = droitsChoisis.enfants();
         id = R.nouvelId("per");
-        await appliquer([{ collection: "personnes", objet: Object.assign(R.nouvelleResponsable(id, 1, meta, new Date()), { nom: nom.value.trim(), qualite: qualite.lire() }) }, ...objetsAcces(id, profil, heures)]);
+        await appliquer([{ collection: "personnes", objet: Object.assign(R.nouvelleResponsable(id, 1, meta, new Date()), { nom: nom.value.trim(), qualite: qualite.lire() }) }, ...objetsAcces(id, profil, heures, enfants)]);
       } else if (droitsDe({ id }).jusqua) await appliquer(objetsAcces(id, "garde", encore.lire()));
-      echange.invite = id;
+      echange.invite = id; echange.vers = null;
       await montrerCode();
     }, "principal"]);
   }
@@ -2756,9 +2813,46 @@
   async function garderAllume(e) {
     try { const v = await navigator.wakeLock.request("screen"); const avant = e.stop; e.stop = () => { if (avant) avant(); v.release().catch(() => {}); }; } catch (x) { /* facultatif */ }
   }
+  /* Le secret de la famille ferme les fichiers de nouveautés. Il ne part que par QR code : entier vers un responsable permanent, sinon seulement la clé de la personne. */
+  const chiffrable = () => !!(self.crypto && crypto.subtle) && E.compressible();
+  const idSecret = async (secret) => (await E.cleDePersonne(secret, "")).slice(0, 12);
+  async function avecCles(p, versId) {
+    if (!chiffrable()) return p;
+    if (!peutRegler()) return Object.assign(p, { cles: meta.cle ? "ok" : "non" });
+    if (!meta.secret) await appliquer([], Object.assign({}, meta, { secret: E.nouveauSecret() }));
+    p.cles = await idSecret(meta.secret);
+    const lui = versId && doc.personnes.some((x) => x.id === versId) && droitsDe({ id: versId });
+    if (!lui || lui.retire) return p;
+    return Object.assign(p, lui.reglages ? { secret: meta.secret } : { cle: await E.cleDePersonne(meta.secret, versId) });
+  }
+  function clesRecues(m, d, recu) {
+    const lui = recu.personneId && d.personnes.some((x) => x.id === recu.personneId) && R.droits(d, recu.personneId, new Date()), moi = R.droits(d, m.personneId, new Date());
+    if (!lui || !lui.reglages) return m;
+    /* Deux secrets créés chacun de leur côté : les deux téléphones gardent le même. */
+    if (moi.reglages && /^[0-9a-f]{64}$/.test(recu.secret)) return Object.assign({}, m, { secret: m.secret && m.secret < recu.secret ? m.secret : recu.secret });
+    return !moi.reglages && /^[0-9a-f]{64}$/.test(recu.cle) ? Object.assign({}, m, { cle: recu.cle, secret: undefined }) : m;
+  }
+  async function clesPretes(recu) {
+    if (!recu.cles || !chiffrable()) return true;
+    if (!peutRegler()) return !!meta.cle;
+    return recu.cles === "ok" || recu.cles !== "non" && !!meta.secret && recu.cles === await idSecret(meta.secret);
+  }
+  /* Sans savoir qui va lire, un code pourrait montrer un enfant à quelqu'un avec qui il n'est pas partagé. */
+  function demanderVers() {
+    const autres = responsables().filter((p) => p.id !== responsable().id);
+    if (echange.recu || echange.invite || echange.vers || droitsDe(responsable()).limite || !autres.some((p) => droitsDe(p).limite)) return false;
+    const qui = choix("À qui est l'autre téléphone ?", [...autres.map((p) => [p.id, nomComplet(p, droitsLus(p))]), [responsable().id, "À moi aussi"]], null);
+    etapeEchange("Montrer mon code", el("div", { className: "pile questions" }, qui.noeud, el("p", { className: "doux" }, "Le code ne contient que ce que cette personne peut voir.")), ["Continuer", async () => {
+      if (!qui.lire()) throw new Error("Choisis une personne.");
+      echange.vers = qui.lire();
+      await montrerCode();
+    }, "principal"]);
+    return true;
+  }
   async function montrerCode(bilan) {
-    const e = echange, avant = e.recu, invite = e.invite && doc.personnes.find((p) => p.id === e.invite);
-    const codes = E.cadres(await E.serrer(E.paquet(doc, meta, avant, new Date(), M.VERSION, distincts(), invite && invite.id)));
+    if (demanderVers()) return;
+    const e = echange, avant = e.recu, invite = e.invite && doc.personnes.find((p) => p.id === e.invite), vers = invite ? invite.id : e.vers;
+    const codes = E.cadres(await E.serrer(await avecCles(E.paquet(doc, meta, avant, new Date(), M.VERSION, distincts(), vers, { invite: !!invite }), vers || avant && avant.personneId)));
     if (echange !== e) return;
     const toile = el("canvas", { className: "code-qr", role: "img", "aria-label": "Code à scanner avec l'autre téléphone" });
     const dessiner = (texte) => {
@@ -2832,11 +2926,28 @@
   }
 
   async function recevoirPaquet(recu) {
+    /* Le code vient peut-être d'une autre famille suivie sur ce téléphone. */
+    if (familles.length > 1 && recu && recu.doc && recu.doc.espace && E.lien(doc, recu) !== "famille") {
+      const f = familles.map(familleIci).find((x) => R.memeFamille(x.doc, recu.doc));
+      if (f) await montrerFamille(f.base);
+    }
     const lien = E.lien(doc, recu);
     let r = E.recevoir(doc, meta, recu, M.VERSION);
-    const invite = lien !== "famille" && r.doc.personnes.find((p) => p.id === recu.invite && !p.suivi.supprimeLe);
+    const nouveau = lien !== "famille" || accesFini();
+    const invite = nouveau && r.doc.personnes.find((p) => p.id === recu.invite && !p.suivi.supprimeLe);
     if (lien === "vide" && !invite) throw new Error("Ce code n'est pas une invitation. Sur l'autre téléphone, un admin ouvre les réglages, puis touche « Inviter un membre ».");
-    if (lien === "autre" && invite && !R.droits(r.doc, invite.id, new Date()).reglages) throw new Error("Ce téléphone a déjà son propre suivi. Pour ne pas mélanger deux familles, cette invitation n'est pas acceptée ici. Rien n'a été modifié.");
+    /* Un code préparé pour quelqu'un d'autre peut être incomplet, ou montrer un enfant qui n'est pas partagé ici. */
+    const pour = recu.pour && r.doc.personnes.find((p) => p.id === recu.pour), reunis = r.doc.espace.reunis || [];
+    if (lien === "famille" && !invite && recu.pour && recu.pour !== meta.personneId && !reunis.some((x) => x.de === meta.personneId && x.vers === recu.pour || x.de === recu.pour && x.vers === meta.personneId))
+      throw new Error("Ce code est préparé pour " + (pour ? pour.nom : "une autre personne") + ", pas pour " + responsable().nom + ". Rien n'a été modifié.");
+    const aPart = async () => {
+      await ajouterFamille();
+      try { await recevoirPaquet(recu); } catch (e) { await toutVider(); throw e; }
+    };
+    if (lien === "autre" && invite && !R.droits(recu.doc, invite.id, new Date()).reglages) return etapeEchange("Ajouter une famille ?", el("div", { className: "pile" },
+      el("p", {}, "Ce téléphone suit déjà : " + nomFamille(doc, meta) + "."),
+      el("p", {}, "Cette invitation concerne une autre famille : " + (new Intl.ListFormat("fr").format(recu.doc.enfants.map((x) => x.prenom)) || "aucun enfant") + "."),
+      el("p", {}, "Les deux restent séparées. Aucune ne voit que tu suis l'autre, et la fin d'une garde ne touche que sa famille.")), ["Ajouter à part", aPart, "principal"]);
     const suite = async () => {
       if (invite && lien === "autre") {
         /* Les droits viennent de celui qui invite : ceux que ce téléphone s'était donnés ne comptent plus. */
@@ -2850,10 +2961,11 @@
     etapeEchange("Réunir deux suivis ?", el("div", { className: "pile" },
       el("p", {}, "Ces deux téléphones ont chacun commencé leur propre suivi."),
       el("p", {}, "Ici : " + noms(doc.enfants) + ". Là-bas : " + noms(recu.doc.enfants) + "."),
-      invite ? el("p", {}, "Tu es invité(e) comme " + nomComplet(invite) + ". Les droits viennent de l'autre téléphone : " + (R.droits(r.doc, invite.id, new Date()).admin ? "tu seras admin." : "tu seras responsable permanent, sans pouvoir donner des droits."))
+      invite ? el("p", {}, "Tu es invité(e) comme " + nomComplet(invite) + ". Les droits viennent de l'autre téléphone : " + (R.droits(recu.doc, invite.id, new Date()).admin ? "tu seras admin." : "tu seras responsable permanent, sans pouvoir donner des droits."))
         : el("p", {}, "Les admins des deux suivis restent admins."),
-      el("p", {}, "Les réunir garde tout ce qui est noté des deux côtés. Cela ne se défait pas : en cas de doute, fais d'abord une sauvegarde.")),
-      ["Réunir", suite, "principal"]);
+      el("p", {}, "Les réunir garde tout ce qui est noté des deux côtés. Cela ne se défait pas : en cas de doute, fais d'abord une sauvegarde."),
+      invite && el("p", {}, "« Garder à part » suit les deux familles sur ce téléphone, sans rien mélanger.")),
+      invite && ["Garder à part", aPart], ["Réunir", suite, "principal"]);
   }
 
   /* Écrit d'abord sur l'appareil. Les questions viennent après : rien de reçu ne peut donc se perdre. */
@@ -2862,7 +2974,8 @@
     let moi = meta.personneId;
     for (let i = 0; reunis.has(moi) && i <= reunis.size; i++) moi = reunis.get(moi);
     const m = Object.assign({}, meta, invite ? { personneId: invite.id, membre: true } : { personneId: moi }, { distincts: [...new Set([...distincts(), ...(recu.distincts || []).filter((x) => typeof x === "string")])].slice(-500) });
-    const ici = E.confirme(m, recu);
+    if (recu.resume && recu.le) m.contacts = Object.fromEntries([...Object.entries(meta.contacts || {}).filter(([id]) => id !== recu.appareilId).slice(-11), [recu.appareilId, { personneId: recu.personneId, le: recu.le, resume: recu.resume }]]);
+    const ici = clesRecues(E.confirme(m, recu), r.doc, recu);
     await garderTout(E.alleger(r.doc, ici, R.droits(r.doc, ici.personneId, new Date())), ici);
     const suite = async () => {
       for (const c of ["enfants", "personnes"]) {
@@ -2870,12 +2983,12 @@
         if (paire && peutRegler()) return demanderFiche(c, paire, suite);
       }
       const doubles = E.doublons(avant, doc, r.nouveaux, distincts());
-      const apres = () => reglerGarde(recu, () => finEchange(r, recu));
+      const apres = () => reglerGarde(recu, async () => finEchange(r, recu, await clesPretes(recu)));
       return doubles.length && droitsDe(responsable()).noter ? demanderDoublons(doubles, apres) : apres();
     };
     if (accesFini()) {
       const d = droitsDe(responsable()), dus = E.aRendre(doc, meta).length;
-      if (dus) return etapeEchange(d.retire ? "Accès retiré" : "Garde terminée", el("p", {}, texteDus(dus) + " Montre ton code, puis scanne encore celui du parent."), ["Montrer mon code", () => montrerCode(), "principal"]);
+      if (dus) return etapeEchange(d.retire ? "Accès retiré" : "Garde terminée", el("p", {}, texteDus(dus) + (echange.fichier ? " Renvoie-les à un parent." : " Montre ton code, puis scanne encore celui du parent.")), repondre());
       /* Retirée par un parent, et tout est rendu : une garde ne laisse rien derrière elle. */
       if (d.retire && d.profil === "garde" && meta.membre) {
         await toutVider();
@@ -2888,8 +3001,12 @@
     etapeEchange("Bienvenue, " + responsable().nom, el("div", { className: "pile" },
       el("p", {}, "Tes droits : " + droitsLus(responsable()) + "."), el("p", { className: "doux" }, PROFILS[d.profil][1])), ["Continuer", suite, "principal"]);
   }
+  /* La réponse prend le même chemin que ce qu'on vient de recevoir : un code, ou un fichier. */
+  const repondre = () => echange.fichier ? ["Envoyer mes nouveautés", () => envoyerNouveautes(), "principal"] : ["Montrer mon code", () => montrerCode(), "principal"];
   async function garderTout(nouveau, m) {
-    try { await stockage.remplacer(nouveau, m); } catch (e) { console.error(e); throw new Error("L'enregistrement a échoué : rien n'a changé. Vérifie l'espace libre du téléphone, puis réessaie."); }
+    const s = stockage;
+    try { await s.remplacer(nouveau, m); } catch (e) { console.error(e); throw new Error("L'enregistrement a échoué : rien n'a changé. Vérifie l'espace libre du téléphone, puis réessaie."); }
+    if (s !== stockage) return;
     doc = nouveau; meta = m;
     afficher();
   }
@@ -2933,7 +3050,7 @@
       ["Ne rien changer", async () => suite()]);
   }
 
-  function finEchange(r, recu) {
+  function finEchange(r, recu, cles) {
     const { ajoutes, misAJour } = r.bilan, pluriel = (n, un, plusieurs) => n + " " + (n > 1 ? plusieurs : un);
     const bilan = ajoutes || misAJour || r.enConflit.length ? "Reçu : " + [ajoutes && pluriel(ajoutes, "ajout", "ajouts"), misAJour && pluriel(misAJour, "changement", "changements"), r.enConflit.length && pluriel(r.enConflit.length, "différence", "différences")].filter(Boolean).join(", ") + "." : r.changements.length ? "Reçu : les fiches à jour." : "Rien de nouveau à recevoir.";
     const conflits = r.enConflit.map((id) => doc.evenements.find((e) => e.id === id)).filter((e) => e && e.ecartee);
@@ -2941,7 +3058,7 @@
     const etatDe = (e) => e.suivi.supprimeLe ? "supprimé" : quandCourt(e) + ", " + enUneLigne(e);
     const autre = doc.personnes.find((p) => p.id === recu.personneId), parti = autre && droitsDe(autre).fini && autre;
     const remarques = [
-      parti && el("p", {}, "L'accès de " + parti.nom + " est terminé : ton code ne lui envoie plus de saisies. Il confirme seulement que les siennes sont reçues."),
+      parti && el("p", {}, "L'accès de " + parti.nom + " est terminé : ta réponse ne lui envoie plus de saisies. Elle confirme seulement que les siennes sont reçues."),
       conflits.length > 0 && el("p", {}, "Ces saisies ont été changées sur les deux téléphones. L'app garde une suppression, sinon le changement le plus récent. Tu peux prendre l'autre version."),
       ...conflits.map((e) => {
         const bloc = el("section", { className: "bloc" }, el("strong", {}, enfantDe(e.enfantId).prenom), el("p", {}, "Gardé : " + etatDe(e)), el("p", {}, "Autre version : " + etatDe(e.ecartee)),
@@ -2951,14 +3068,70 @@
           })));
         return bloc;
       }),
-      h !== 0 && Math.abs(h) < 1440 && el("p", {}, "⚠ L'heure des deux téléphones semble différer d'environ " + R.duree(Math.abs(h) * 60000) + ". Vérifie-la dans leurs réglages : sinon, des saisies seront mal placées."),
+      !echange.fichier && h !== 0 && Math.abs(h) < 1440 && el("p", {}, "⚠ L'heure des deux téléphones semble différer d'environ " + R.duree(Math.abs(h) * 60000) + ". Vérifie-la dans leurs réglages : sinon, des saisies seront mal placées."),
       (r.supprimesAilleurs || []).length > 0 && el("p", {}, new Intl.ListFormat("fr").format(r.supprimesAilleurs.map((e) => e.prenom)) + " : supprimé définitivement sur l'autre téléphone, mais gardé ici. Tu peux aussi le supprimer dans les réglages."),
       sansPhoto.length > 0 && el("p", { className: "doux" }, "Une photo récente de " + new Intl.ListFormat("fr").format(sansPhoto.map((e) => e.prenom)) + " n'a pas suivi : les codes ne transportent pas les photos. Un fichier de sauvegarde le fait.")
     ].filter(Boolean);
     if (!recu.resume) return etapeEchange("Les deux suivis sont réunis", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), el("p", { className: "doux" }, "L'autre téléphone n'a pas encore ce qui est noté ici. Envoie-lui une sauvegarde de ce téléphone, ou échangez par code."), remarques));
-    if (E.fini(doc, meta, recu, new Date())) return etapeEchange("Terminé", el("div", { className: "pile" }, el("p", { role: "status" }, (droitsDe(responsable()).depuis ? "✓ Tes saisies sont rendues, et tu as celles de la famille. " : "✓ Les deux téléphones ont les mêmes données. ") + bilan), el("p", {}, "Tu peux fermer cette page sur les deux."), remarques));
+    if (E.fini(doc, meta, recu, new Date()) && (echange.fichier || cles)) return etapeEchange("Terminé", el("div", { className: "pile" }, el("p", { role: "status" }, (droitsDe(responsable()).limite ? "✓ Tes saisies sont rendues, et tu as celles de la famille. " : "✓ Les deux téléphones ont les mêmes données. ") + bilan), el("p", {}, echange.fichier ? "Il n'y a rien à renvoyer." : "Tu peux fermer cette page sur les deux."), remarques));
+    if (echange.fichier) return etapeEchange("C'est reçu", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), el("p", {}, "Il reste à renvoyer un fichier : il contient ce qui manque à l'autre téléphone, et confirme que le sien est lu."), remarques), repondre());
     if (!remarques.length) return montrerCode("✓ " + bilan);
-    etapeEchange("Encore une étape", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), remarques), ["Montrer mon code", () => montrerCode(), "principal"]);
+    etapeEchange("Encore une étape", el("div", { className: "pile" }, el("p", { role: "status" }, "✓ " + bilan), remarques), repondre());
+  }
+
+  /* ---------- Envoyer mes nouveautés, par fichier ---------- */
+
+  function envoyerNouveautes() {
+    if (!chiffrable()) return etapeEchange("Envoyer mes nouveautés", el("p", {}, "Ce téléphone est trop ancien pour les fichiers chiffrés. Utilise une sauvegarde."));
+    const moi = responsable(), reglages = peutRegler();
+    if (!reglages && !meta.cle) return etapeEchange("Envoyer mes nouveautés", el("p", {}, "Il manque la clé de la famille. Fais d'abord un échange par QR code avec un responsable permanent : ensuite, les fichiers marcheront à distance."));
+    const dernier = echange.recu && echange.recu.personneId, autres = doc.personnes.filter((p) => p.id !== moi.id && (!p.suivi.supprimeLe || p.id === dernier));
+    const qui = reglages && choix("Pour qui ?", [...autres.map((p) => [p.id, nomComplet(p, p.suivi.supprimeLe ? "retiré" : droitsLus(p))]), [moi.id, "Moi, sur un autre appareil"]], dernier || (autres.length === 1 ? autres[0].id : null));
+    etapeEchange("Envoyer mes nouveautés", el("div", { className: "pile questions" }, qui && qui.noeud,
+      el("p", {}, reglages ? "Le fichier contient seulement ce que cette personne peut voir, et ce qui a changé depuis votre dernier échange." : "Le fichier contient ce que tu as noté et que la famille n'a pas encore confirmé."),
+      el("p", { className: "doux" }, "Il est chiffré : seule cette famille peut l'ouvrir, dans l'app. L'autre personne doit avoir déjà fait un échange par QR code avec la famille. Les photos n'y sont pas.")), ["Préparer le fichier", async () => {
+      const vers = reglages ? qui.lire() : null;
+      if (reglages && !vers) throw new Error("Choisis une personne.");
+      const contacts = Object.entries(meta.contacts || {}).filter(([, c]) => !vers || c.personneId === vers).map(([appareilId, c]) => Object.assign({ appareilId }, c));
+      /* La clé ne part jamais dans un fichier. */
+      const p = E.paquet(doc, meta, echange.recu, new Date(), M.VERSION, distincts(), vers, { contacts });
+      if (reglages && !meta.secret) await appliquer([], Object.assign({}, meta, { secret: E.nouveauSecret() }));
+      const contenu = await E.sceller(p, reglages ? await E.cleDePersonne(meta.secret, vers) : meta.cle, vers || moi.id);
+      const fichier = new File([contenu], "babytracker-nouveautes-" + pourChamp(new Date()).replace(/[T:]/g, "-") + ".txt", { type: "text/plain" });
+      const n = p.doc.evenements.length;
+      etapeEchange("Le fichier est prêt", el("div", { className: "pile" },
+        el("p", { role: "status" }, (n ? n + (n > 1 ? " saisies" : " saisie") : "Aucune nouvelle saisie") + ", " + Math.ceil(fichier.size / 1024) + " Ko."),
+        el("p", {}, "Envoie-le par messagerie ou par mail. L'autre personne l'enregistre sur son téléphone, puis touche « Ouvrir un fichier reçu » dans les réglages de l'app."),
+        el("p", { className: "doux" }, "Tes saisies restent aussi sur ce téléphone. Si le fichier se perd, envoie simplement un nouveau.")), ["Envoyer le fichier", async () => { if (await donnerFichier(fichier)) { feuille.close(); annoncer("Fichier remis. Demande le sien en retour."); } }, "principal"]);
+    }, "principal"]);
+  }
+
+  function choisirFichier(accept, action) {
+    const entree = el("input", { type: "file", accept, hidden: true });
+    entree.addEventListener("cancel", () => entree.remove());
+    entree.addEventListener("change", () => essayer(async () => {
+      const fichier = entree.files[0];
+      entree.remove();
+      if (!fichier) return;
+      let x;
+      try { x = JSON.parse(await fichier.text()); } catch (e) { throw new Error("Ce fichier n'est pas lisible. Rien n'a été modifié."); }
+      await action(x);
+    }));
+    document.body.append(entree);
+    entree.click();
+  }
+  const ouvrirRecu = () => choisirFichier(".txt,text/plain,.json,application/json", (x) => {
+    if (!E.estScelle(x)) throw new Error("Ce n'est pas un fichier de nouveautés. Pour une sauvegarde, touche « Restaurer une sauvegarde » dans la partie admin des réglages.");
+    return ouvrirNouveautes(x);
+  });
+  async function ouvrirNouveautes(x) {
+    const f = familles.map(familleIci).find(({ doc: d }) => [d.espace.id, ...(d.espace.anciens || [])].includes(x.espace));
+    if (!f) throw new Error("Ce fichier vient d'une famille que ce téléphone ne suit pas. Il faut d'abord scanner une invitation.");
+    if (f.base !== base) await montrerFamille(f.base);
+    const recu = await E.desceller(x, async (id) => meta.secret && peutRegler() ? E.cleDePersonne(meta.secret, id) : id === meta.personneId ? meta.cle : null);
+    ouvrirEchange(() => {});
+    echange.fichier = true;
+    try { await recevoirPaquet(recu); } catch (e) { feuille.close(); throw e; }
   }
 
   /* ---------- Démarrage ---------- */
@@ -2998,8 +3171,9 @@
   }
 
   async function recharger() {
-    const lu = await stockage.charger();
+    const s = stockage, lu = await s.charger();
     if (!lu) return false;
+    if (s !== stockage) return true;
     doc = R.migrer(lu.doc); meta = lu.meta;
     /* Avant 0.6.0, ce réglage était enregistré autrement : on le reporte sur la personne. */
     if ("utilisateur" in meta) {
@@ -3031,10 +3205,12 @@
       .map(([genre, mot]) => el("button", { type: "button", className: "bouton saisie", "data-genre": genre, "aria-label": "+ " + mot, onclick: () => saisirDepuisBarre(genre) },
         el("span", { className: "logos" }), el("span", {}, mot)))));
     try {
+      await chargerFamilles();
       if (!(await recharger())) {
         const neuf = R.documentVide(new Date());
         await stockage.remplacer(neuf.doc, neuf.meta);
         doc = neuf.doc; meta = neuf.meta;
+        familles = [{ base, doc, meta }];
       }
     } catch (e) {
       console.error(e);

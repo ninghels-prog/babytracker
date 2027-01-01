@@ -77,5 +77,19 @@
     };
   }
 
-  racine.Stockage = { stockageLocal };
+  /* Une base par famille : rien n'est commun entre deux familles suivies sur le même téléphone.
+     Le registre retient seulement la liste des bases et celle qui est affichée. */
+  const BASE = "babytracker-multi", registre = stockageLocal("babytracker-familles");
+  async function lireFamilles() {
+    const r = await registre.charger().catch(() => null), sues = r && r.meta && Array.isArray(r.meta.bases) ? r.meta.bases : [];
+    /* Un registre perdu ne doit pas cacher une famille : on retrouve aussi les bases présentes. */
+    let presentes = [];
+    try { presentes = (await indexedDB.databases()).map((b) => b.name).filter((n) => n === BASE || n.startsWith(BASE + "-")); } catch (e) { /* facultatif */ }
+    const bases = [...new Set([...sues, ...presentes])];
+    return { bases: bases.length ? bases : [BASE], courante: r && r.meta && r.meta.courante };
+  }
+  const ecrireFamilles = (bases, courante) => registre.remplacer({ versionFormat: 1, espace: null, ...Object.fromEntries(COLLECTIONS.map((c) => [c, []])) }, { bases, courante });
+  function supprimerBase(nom) { return new Promise((ok) => { const r = indexedDB.deleteDatabase(nom); r.onsuccess = r.onerror = r.onblocked = () => ok(); }); }
+
+  racine.Stockage = { stockageLocal, BASE, lireFamilles, ecrireFamilles, supprimerBase };
 })(self);
